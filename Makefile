@@ -68,7 +68,7 @@ all: build
 .PHONY: build
 build: ./dist/$(EXEC)
 
-./dist/$(EXEC): $(SRCS)
+./dist/$(EXEC): $(SRCS) go.mod go.sum
 	@mkdir -p "$$(dirname '$@')"
 	CGO_ENABLED='$(CGO_ENABLED)' CGO_CFLAGS='$(CGO_CFLAGS)' CGO_LDFLAGS='$(CGO_LDFLAGS)' CC='$(CC)' \
 		'$(GO)' build $(GOFLAGS) -ldflags '$(GO_LDFLAGS)' -o '$@' ./cmd/cardea/
