@@ -125,6 +125,8 @@ Download from the [releases page](https://github.com/hectorm/cardea/releases). B
       path to the file containing the parent key authorization (env CARDEA_TPM_PARENT_AUTH_FILE)
 -tpm-key-file string
       path to the key blob (env CARDEA_TPM_KEY_FILE) (default "/etc/cardea/tpm_key.blob")
+-tpm-key-curve string
+      curve for the TPM signing key: auto (keep existing keys, prefer p384 for new keys), p256, p384 (env CARDEA_TPM_KEY_CURVE) (default "auto")
 -tpm-key-auth string
       authorization value for the key (env CARDEA_TPM_KEY_AUTH)
 -tpm-key-auth-file string

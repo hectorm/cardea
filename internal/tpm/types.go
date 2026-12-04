@@ -18,6 +18,7 @@ type Signer interface {
 type KeyOptions struct {
 	ParentHandle tpm2.TPMHandle
 	ParentAuth   []byte
+	KeyCurve     string
 	KeyAuth      []byte
 	Opener       Opener
 }

@@ -27,6 +27,7 @@ type Config struct {
 	TPMParentAuth            string
 	TPMParentAuthFile        string
 	TPMKeyFile               string
+	TPMKeyCurve              string
 	TPMKeyAuth               string
 	TPMKeyAuthFile           string
 	AuthorizedKeysFile       string
@@ -141,6 +142,13 @@ func NewConfig() *Config {
 		"tpm-key-file",
 		env.StringEnv("/etc/cardea/tpm_key.blob", "CARDEA_TPM_KEY_FILE"),
 		"path to the key blob (env CARDEA_TPM_KEY_FILE)",
+	)
+
+	flag.StringVar(
+		&config.TPMKeyCurve,
+		"tpm-key-curve",
+		env.StringEnv("auto", "CARDEA_TPM_KEY_CURVE"),
+		"curve for the TPM signing key: auto (keep existing keys, prefer p384 for new keys), p256, p384 (env CARDEA_TPM_KEY_CURVE)",
 	)
 
 	flag.StringVar(

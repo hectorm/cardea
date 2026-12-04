@@ -170,6 +170,7 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 				&tpm.KeyOptions{
 					ParentHandle: parentHandle,
 					ParentAuth:   []byte(parentAuth),
+					KeyCurve:     srv.config.TPMKeyCurve,
 					KeyAuth:      []byte(keyAuth),
 				},
 			)
