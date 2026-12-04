@@ -35,7 +35,8 @@ type Option func(*Server) error
 
 func NewServer(opts ...Option) (*Server, error) {
 	srv := &Server{
-		done: make(chan struct{}),
+		done:            make(chan struct{}),
+		sshServerConfig: &ssh.ServerConfig{MaxAuthTries: 6},
 	}
 
 	for _, opt := range opts {
@@ -60,10 +61,7 @@ func NewServer(opts ...Option) (*Server, error) {
 		srv.signer = signer
 	}
 
-	srv.sshServerConfig = &ssh.ServerConfig{
-		PublicKeyCallback: srv.publicKeyCallback,
-		MaxAuthTries:      6,
-	}
+	srv.sshServerConfig.PublicKeyCallback = srv.publicKeyCallback
 	srv.sshServerConfig.AddHostKey(srv.signer)
 
 	// #nosec G118 - Cancel is called in Server.Stop()
@@ -82,6 +80,13 @@ func WithPublicKeyCallback(callback func(conn ssh.ConnMetadata, key ssh.PublicKe
 func WithSigner(signer ssh.Signer) Option {
 	return func(srv *Server) error {
 		srv.signer = signer
+		return nil
+	}
+}
+
+func WithAdditionalHostKey(signer ssh.Signer) Option {
+	return func(srv *Server) error {
+		srv.sshServerConfig.AddHostKey(signer)
 		return nil
 	}
 }

@@ -459,6 +459,27 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 	}
 	defer func() { _ = backendConn.Close() }()
 
+	if slog.Default().Enabled(srv.ctx, slog.LevelDebug) {
+		frontend := frontendConn.Conn.(ssh.AlgorithmsConnMetadata).Algorithms()
+		backend := backendConn.Conn.(ssh.AlgorithmsConnMetadata).Algorithms()
+		slog.Debug("negotiated SSH algorithms",
+			"backend", authConn.user,
+			"session_id", authConn.sessionID,
+			"frontend_kex", frontend.KeyExchange,
+			"frontend_host_key_algorithm", frontend.HostKey,
+			"frontend_read_cipher", frontend.Read.Cipher,
+			"frontend_read_mac", frontend.Read.MAC,
+			"frontend_write_cipher", frontend.Write.Cipher,
+			"frontend_write_mac", frontend.Write.MAC,
+			"backend_kex", backend.KeyExchange,
+			"backend_host_key_algorithm", backend.HostKey,
+			"backend_read_cipher", backend.Read.Cipher,
+			"backend_read_mac", backend.Read.MAC,
+			"backend_write_cipher", backend.Write.Cipher,
+			"backend_write_mac", backend.Write.MAC,
+		)
+	}
+
 	var sessionCount, forwardCount atomic.Int64
 	var sessionSeqCount atomic.Uint64
 
@@ -1442,7 +1463,7 @@ func (srv *Server) publicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey) (
 	return &ssh.Permissions{ExtraData: map[any]any{authConnectionKey{}: authConn}}, nil
 }
 
-func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, algo string) (*ssh.Permissions, error) {
+func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, signatureAlgorithm string) (*ssh.Permissions, error) {
 	if permissions != nil {
 		if authConn, ok := permissions.ExtraData[authConnectionKey{}].(*authConnection); ok {
 			srv.metrics.AuthSuccessesTotal.Add(1)
@@ -1451,6 +1472,7 @@ func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.Publ
 				"remote_addr", authConn.remoteAddr,
 				"session_id", authConn.sessionID,
 				"fingerprint", authConn.pubKeyFingerprint,
+				"signature_algorithm", signatureAlgorithm,
 				"comment", authConn.pubKeyOpts.Comment,
 			)
 		}
@@ -1643,8 +1665,8 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 	if cbErr := hkDB.cb(host, remote, key); cbErr != nil {
 		var khErr *knownhosts.KeyError
 		if errors.As(cbErr, &khErr) && len(khErr.Want) > 0 {
-			// Collect cert algorithms first, then base algorithms.
-			// This matches OpenSSH's order_hostkeyalgs behavior which prefers certificate algorithms.
+			// Prefer cert algorithms if a CA matches, like OpenSSH's order_hostkeyalgs.
+			// Otherwise prefer base algorithms, as Go's knownhosts does not fall back to the cert's key.
 			certAlgos := make([]string, 0, len(khErr.Want))
 			baseAlgos := make([]string, 0, len(khErr.Want))
 			seen := make(map[string]struct{}, len(khErr.Want)*2)
@@ -1660,8 +1682,10 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 					certAlgos = append(certAlgos, algo)
 				}
 			}
+			hasCA := false
 			for _, want := range khErr.Want {
 				if _, isCA := hkDB.caLines[want.Line]; isCA {
+					hasCA = true
 					// A CA can sign any key type, so we cannot infer the host certificate algorithm from the CA key.
 					// Prefer all cert algorithms, matching OpenSSH's order_hostkeyalgs behavior for @cert-authority.
 					addCert(ssh.CertAlgoED25519v01)
@@ -1672,6 +1696,12 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 					addCert(ssh.CertAlgoECDSA521v01)
 					addCert(ssh.CertAlgoRSASHA512v01)
 					addCert(ssh.CertAlgoRSASHA256v01)
+					supported := ssh.SupportedAlgorithms().HostKeys
+					for _, cert := range []string{ssh.CertAlgoMLDSA44v01Go, ssh.CertAlgoMLDSA65v01Go, ssh.CertAlgoMLDSA87v01Go} {
+						if slices.Contains(supported, cert) {
+							addCert(cert)
+						}
+					}
 					continue
 				}
 				switch want.Key.Type() {
@@ -1693,6 +1723,15 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 				case ssh.KeyAlgoECDSA521:
 					addBase(ssh.KeyAlgoECDSA521)
 					addCert(ssh.CertAlgoECDSA521v01)
+				case ssh.KeyAlgoMLDSA44:
+					addBase(ssh.KeyAlgoMLDSA44)
+					addCert(ssh.CertAlgoMLDSA44v01Go)
+				case ssh.KeyAlgoMLDSA65:
+					addBase(ssh.KeyAlgoMLDSA65)
+					addCert(ssh.CertAlgoMLDSA65v01Go)
+				case ssh.KeyAlgoMLDSA87:
+					addBase(ssh.KeyAlgoMLDSA87)
+					addCert(ssh.CertAlgoMLDSA87v01Go)
 				case ssh.KeyAlgoRSA:
 					addBase(ssh.KeyAlgoRSASHA512)
 					addCert(ssh.CertAlgoRSASHA512v01)
@@ -1700,7 +1739,10 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 					addCert(ssh.CertAlgoRSASHA256v01)
 				}
 			}
-			return append(certAlgos, baseAlgos...), nil
+			if hasCA {
+				return append(certAlgos, baseAlgos...), nil
+			}
+			return append(baseAlgos, certAlgos...), nil
 		}
 	}
 
