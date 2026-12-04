@@ -131,6 +131,12 @@ jobs:
         run: make test GO_TEST_ARGS="-race -timeout=240s"
         env:
           CGO_ENABLED: "1"
+      - name: "Test (FIPS 140-3 module v1.0.0)"
+        if: "runner.os == 'Linux'"
+        run: make test GO_TEST_ARGS="-race -timeout=240s"
+        env:
+          CGO_ENABLED: "1"
+          GOFIPS140: "v1.0.0"
 
   build:
     name: >-
