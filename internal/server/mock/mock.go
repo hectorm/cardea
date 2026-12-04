@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 type Server struct {
 	sshServerConfig   *ssh.ServerConfig
 	signer            ssh.Signer
+	hostKeys          []ssh.Signer
 	publicKeyCallback func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error)
 	listener          net.Listener
 	connMap           sync.Map
@@ -35,7 +37,8 @@ type Option func(*Server) error
 
 func NewServer(opts ...Option) (*Server, error) {
 	srv := &Server{
-		done: make(chan struct{}),
+		done:            make(chan struct{}),
+		sshServerConfig: &ssh.ServerConfig{MaxAuthTries: 6},
 	}
 
 	for _, opt := range opts {
@@ -60,11 +63,10 @@ func NewServer(opts ...Option) (*Server, error) {
 		srv.signer = signer
 	}
 
-	srv.sshServerConfig = &ssh.ServerConfig{
-		PublicKeyCallback: srv.publicKeyCallback,
-		MaxAuthTries:      6,
+	srv.sshServerConfig.PublicKeyCallback = srv.publicKeyCallback
+	if err := srv.addHostKey(srv.signer); err != nil {
+		return nil, err
 	}
-	srv.sshServerConfig.AddHostKey(srv.signer)
 
 	// #nosec G118 - Cancel is called in Server.Stop()
 	srv.ctx, srv.cancel = context.WithCancel(context.Background())
@@ -83,6 +85,12 @@ func WithSigner(signer ssh.Signer) Option {
 	return func(srv *Server) error {
 		srv.signer = signer
 		return nil
+	}
+}
+
+func WithAdditionalHostKey(signer ssh.Signer) Option {
+	return func(srv *Server) error {
+		return srv.addHostKey(signer)
 	}
 }
 
@@ -191,6 +199,19 @@ func (srv *Server) Signer() ssh.Signer {
 
 func (srv *Server) Done() <-chan struct{} {
 	return srv.done
+}
+
+func (srv *Server) addHostKey(signer ssh.Signer) error {
+	if signer == nil {
+		return fmt.Errorf("nil host key")
+	}
+	keyType := signer.PublicKey().Type()
+	if slices.ContainsFunc(srv.hostKeys, func(hostKey ssh.Signer) bool { return hostKey.PublicKey().Type() == keyType }) {
+		return fmt.Errorf("duplicate host key type %q", keyType)
+	}
+	srv.sshServerConfig.AddHostKey(signer)
+	srv.hostKeys = append(srv.hostKeys, signer)
+	return nil
 }
 
 func (srv *Server) handleConnection(tcpConn net.Conn) error {

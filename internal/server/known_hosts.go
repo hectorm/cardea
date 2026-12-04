@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -51,4 +52,18 @@ func (srv *Server) newHostKeysDB(path string) (*hostKeysDB, error) {
 	}
 
 	return &hostKeysDB{cb: cb, caLines: caLines}, nil
+}
+
+type hostKeyProbe struct{}
+
+func (hostKeyProbe) Type() string {
+	return ""
+}
+
+func (hostKeyProbe) Marshal() []byte {
+	return nil
+}
+
+func (hostKeyProbe) Verify([]byte, *ssh.Signature) error {
+	return errors.ErrUnsupported
 }

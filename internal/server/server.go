@@ -1660,13 +1660,12 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 	srv.hostKeysMu.RUnlock()
 
 	remote := &net.TCPAddr{IP: net.IPv4zero, Port: 22}
-	key := srv.signer.PublicKey()
 
-	if cbErr := hkDB.cb(host, remote, key); cbErr != nil {
+	if cbErr := hkDB.cb(host, remote, hostKeyProbe{}); cbErr != nil {
 		var khErr *knownhosts.KeyError
 		if errors.As(cbErr, &khErr) && len(khErr.Want) > 0 {
-			// Collect cert algorithms first, then base algorithms.
-			// This matches OpenSSH's order_hostkeyalgs behavior which prefers certificate algorithms.
+			// Prefer cert algorithms when a CA matches as OpenSSH's order_hostkeyalgs does.
+			// Prefer base algorithms otherwise because Go's knownhosts does not fall back to the cert's key.
 			certAlgos := make([]string, 0, len(khErr.Want))
 			baseAlgos := make([]string, 0, len(khErr.Want))
 			seen := make(map[string]struct{}, len(khErr.Want)*2)
@@ -1682,47 +1681,77 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 					certAlgos = append(certAlgos, algo)
 				}
 			}
+			hasCA := false
 			for _, want := range khErr.Want {
 				if _, isCA := hkDB.caLines[want.Line]; isCA {
+					hasCA = true
 					// A CA can sign any key type, so we cannot infer the host certificate algorithm from the CA key.
 					// Prefer all cert algorithms, matching OpenSSH's order_hostkeyalgs behavior for @cert-authority.
-					addCert(ssh.CertAlgoED25519v01)
-					addCert(ssh.CertAlgoSKED25519v01)
-					addCert(ssh.CertAlgoECDSA256v01)
-					addCert(ssh.CertAlgoSKECDSA256v01)
+					supported := ssh.SupportedAlgorithms().HostKeys
+					if slices.Contains(supported, ssh.CertAlgoMLDSA44Ed25519) {
+						addCert(ssh.CertAlgoMLDSA44Ed25519)
+					}
 					addCert(ssh.CertAlgoECDSA384v01)
+					addCert(ssh.CertAlgoED25519v01)
+					addCert(ssh.CertAlgoECDSA256v01)
 					addCert(ssh.CertAlgoECDSA521v01)
+					addCert(ssh.CertAlgoSKED25519v01)
+					addCert(ssh.CertAlgoSKECDSA256v01)
 					addCert(ssh.CertAlgoRSASHA512v01)
 					addCert(ssh.CertAlgoRSASHA256v01)
+					for _, cert := range []string{ssh.CertAlgoMLDSA44v01Go, ssh.CertAlgoMLDSA65v01Go, ssh.CertAlgoMLDSA87v01Go} {
+						if slices.Contains(supported, cert) {
+							addCert(cert)
+						}
+					}
 					continue
 				}
 				switch want.Key.Type() {
-				case ssh.KeyAlgoED25519:
-					addBase(ssh.KeyAlgoED25519)
-					addCert(ssh.CertAlgoED25519v01)
-				case ssh.KeyAlgoSKED25519:
-					addBase(ssh.KeyAlgoSKED25519)
-					addCert(ssh.CertAlgoSKED25519v01)
-				case ssh.KeyAlgoECDSA256:
-					addBase(ssh.KeyAlgoECDSA256)
-					addCert(ssh.CertAlgoECDSA256v01)
-				case ssh.KeyAlgoSKECDSA256:
-					addBase(ssh.KeyAlgoSKECDSA256)
-					addCert(ssh.CertAlgoSKECDSA256v01)
+				case ssh.KeyAlgoMLDSA44Ed25519:
+					addBase(ssh.KeyAlgoMLDSA44Ed25519)
+					addCert(ssh.CertAlgoMLDSA44Ed25519)
 				case ssh.KeyAlgoECDSA384:
 					addBase(ssh.KeyAlgoECDSA384)
 					addCert(ssh.CertAlgoECDSA384v01)
+				case ssh.KeyAlgoED25519:
+					addBase(ssh.KeyAlgoED25519)
+					addCert(ssh.CertAlgoED25519v01)
+				case ssh.KeyAlgoECDSA256:
+					addBase(ssh.KeyAlgoECDSA256)
+					addCert(ssh.CertAlgoECDSA256v01)
 				case ssh.KeyAlgoECDSA521:
 					addBase(ssh.KeyAlgoECDSA521)
 					addCert(ssh.CertAlgoECDSA521v01)
+				case ssh.KeyAlgoSKED25519:
+					addBase(ssh.KeyAlgoSKED25519)
+					addCert(ssh.CertAlgoSKED25519v01)
+				case ssh.KeyAlgoSKECDSA256:
+					addBase(ssh.KeyAlgoSKECDSA256)
+					addCert(ssh.CertAlgoSKECDSA256v01)
 				case ssh.KeyAlgoRSA:
 					addBase(ssh.KeyAlgoRSASHA512)
 					addCert(ssh.CertAlgoRSASHA512v01)
 					addBase(ssh.KeyAlgoRSASHA256)
 					addCert(ssh.CertAlgoRSASHA256v01)
+				case ssh.KeyAlgoMLDSA44:
+					addBase(ssh.KeyAlgoMLDSA44)
+					addCert(ssh.CertAlgoMLDSA44v01Go)
+				case ssh.KeyAlgoMLDSA65:
+					addBase(ssh.KeyAlgoMLDSA65)
+					addCert(ssh.CertAlgoMLDSA65v01Go)
+				case ssh.KeyAlgoMLDSA87:
+					addBase(ssh.KeyAlgoMLDSA87)
+					addCert(ssh.CertAlgoMLDSA87v01Go)
 				}
 			}
-			return append(certAlgos, baseAlgos...), nil
+			// Prefer the composite key
+			if i := slices.Index(baseAlgos, ssh.KeyAlgoMLDSA44Ed25519); i > 0 {
+				baseAlgos = slices.Concat(baseAlgos[i:i+1], baseAlgos[:i], baseAlgos[i+1:])
+			}
+			if hasCA {
+				return append(certAlgos, baseAlgos...), nil
+			}
+			return append(baseAlgos, certAlgos...), nil
 		}
 	}
 

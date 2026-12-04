@@ -1,7 +1,9 @@
 package mock
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"io"
 	"log/slog"
@@ -123,6 +125,53 @@ func TestMockSSHServer(t *testing.T) {
 		} else if !strings.Contains(err.Error(), "unable to authenticate") {
 			t.Errorf("expected authentication error, got: %v", err)
 			return
+		}
+	})
+
+	t.Run("duplicate_host_key_types", func(t *testing.T) {
+		_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Errorf("failed to generate Ed25519 host key: %v", err)
+			return
+		}
+
+		ed25519Signer, err := ssh.NewSignerFromKey(ed25519Key)
+		if err != nil {
+			t.Errorf("failed to create Ed25519 signer: %v", err)
+			return
+		}
+
+		ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Errorf("failed to generate ECDSA host key: %v", err)
+			return
+		}
+
+		ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaKey)
+		if err != nil {
+			t.Errorf("failed to create ECDSA signer: %v", err)
+			return
+		}
+
+		tests := []struct {
+			name string
+			opts []Option
+		}{
+			{name: "default_primary", opts: []Option{WithAdditionalHostKey(ed25519Signer)}},
+			{name: "explicit_primary", opts: []Option{WithAdditionalHostKey(ecdsaSigner), WithSigner(ecdsaSigner)}},
+			{name: "two_additional", opts: []Option{WithAdditionalHostKey(ecdsaSigner), WithAdditionalHostKey(ecdsaSigner)}},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if _, err := setupServer(t, tt.opts...); err == nil {
+					t.Error("expected setup with duplicate host key types to fail, but it succeeded")
+					return
+				} else if !strings.Contains(err.Error(), "duplicate host key type") {
+					t.Errorf("expected duplicate host key type error, got: %v", err)
+					return
+				}
+			})
 		}
 	})
 
