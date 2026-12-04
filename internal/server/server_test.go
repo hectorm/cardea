@@ -9,6 +9,7 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -3024,6 +3025,23 @@ func TestBastionSSHServer(t *testing.T) {
 					})
 				}
 			})
+		})
+
+		t.Run("unsupported_host_key", func(t *testing.T) {
+			if slices.Contains(supportedHostKeys, ssh.KeyAlgoMLDSA44Ed25519) {
+				t.Skipf("%s is available in this build", ssh.KeyAlgoMLDSA44Ed25519)
+			}
+
+			key := ssh.Marshal(struct {
+				Algo string
+				Key  []byte
+			}{ssh.KeyAlgoMLDSA44Ed25519, make([]byte, 32)})
+			knownHosts := fmt.Sprintf("%s %s\n%s %s %s", mockAddr, mockAuthorizedKeyStr, mockAddr, ssh.KeyAlgoMLDSA44Ed25519, base64.StdEncoding.EncodeToString(key))
+
+			if _, err := setupBastionServer(t, "", knownHosts); err == nil {
+				t.Error("expected setup with unsupported host key to fail, but it succeeded")
+				return
+			}
 		})
 	})
 

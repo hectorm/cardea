@@ -2,8 +2,8 @@ package server
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -39,11 +39,13 @@ func (srv *Server) newHostKeysDB(path string) (*hostKeysDB, error) {
 	caLines := make(map[int]struct{})
 	sc := bufio.NewScanner(f)
 	for lineNum := 1; sc.Scan(); lineNum++ {
-		marker := bytes.TrimLeft(sc.Bytes(), " \t")
-		if i := bytes.IndexAny(marker, " \t"); i != -1 {
-			marker = marker[:i]
+		// Reject key types that knownhosts would silently skip
+		marker, _, _, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
+		if errors.Is(err, errors.ErrUnsupported) {
+			return nil, fmt.Errorf("%s: line %d: %w", path, lineNum, err)
 		}
-		if bytes.Equal(marker, []byte("@cert-authority")) {
+
+		if marker == "cert-authority" {
 			caLines[lineNum] = struct{}{}
 		}
 	}
