@@ -459,6 +459,27 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 	}
 	defer func() { _ = backendConn.Close() }()
 
+	if slog.Default().Enabled(srv.ctx, slog.LevelDebug) {
+		frontend := frontendConn.Conn.(ssh.AlgorithmsConnMetadata).Algorithms()
+		backend := backendConn.Conn.(ssh.AlgorithmsConnMetadata).Algorithms()
+		slog.Debug("negotiated SSH algorithms",
+			"backend", authConn.user,
+			"session_id", authConn.sessionID,
+			"frontend_kex", frontend.KeyExchange,
+			"frontend_host_key_algorithm", frontend.HostKey,
+			"frontend_read_cipher", frontend.Read.Cipher,
+			"frontend_read_mac", frontend.Read.MAC,
+			"frontend_write_cipher", frontend.Write.Cipher,
+			"frontend_write_mac", frontend.Write.MAC,
+			"backend_kex", backend.KeyExchange,
+			"backend_host_key_algorithm", backend.HostKey,
+			"backend_read_cipher", backend.Read.Cipher,
+			"backend_read_mac", backend.Read.MAC,
+			"backend_write_cipher", backend.Write.Cipher,
+			"backend_write_mac", backend.Write.MAC,
+		)
+	}
+
 	var sessionCount, forwardCount atomic.Int64
 	var sessionSeqCount atomic.Uint64
 
@@ -1442,7 +1463,7 @@ func (srv *Server) publicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey) (
 	return &ssh.Permissions{ExtraData: map[any]any{authConnectionKey{}: authConn}}, nil
 }
 
-func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, algo string) (*ssh.Permissions, error) {
+func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, signatureAlgorithm string) (*ssh.Permissions, error) {
 	if permissions != nil {
 		if authConn, ok := permissions.ExtraData[authConnectionKey{}].(*authConnection); ok {
 			srv.metrics.AuthSuccessesTotal.Add(1)
@@ -1451,6 +1472,7 @@ func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.Publ
 				"remote_addr", authConn.remoteAddr,
 				"session_id", authConn.sessionID,
 				"fingerprint", authConn.pubKeyFingerprint,
+				"signature_algorithm", signatureAlgorithm,
 				"comment", authConn.pubKeyOpts.Comment,
 			)
 		}
