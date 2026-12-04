@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -157,6 +158,11 @@ func createKeyBlob(t transport.TPM, srk tpm2.AuthHandle, opts *KeyOptions) (*Key
 		opts = &KeyOptions{}
 	}
 
+	template, err := selectECDSATemplate(t)
+	if err != nil {
+		return nil, tpm2.NamedHandle{}, nil, err
+	}
+
 	createCmd := tpm2.Create{
 		ParentHandle: srk,
 		InSensitive: tpm2.TPM2BSensitiveCreate{
@@ -164,7 +170,7 @@ func createKeyBlob(t transport.TPM, srk tpm2.AuthHandle, opts *KeyOptions) (*Key
 				UserAuth: tpm2.TPM2BAuth{Buffer: opts.KeyAuth},
 			},
 		},
-		InPublic: tpm2.New2B(ecdsaP256Template),
+		InPublic: tpm2.New2B(template),
 	}
 	createResp, err := createCmd.Execute(t)
 	if err != nil {
@@ -284,7 +290,12 @@ var (
 			},
 		),
 	}
-	ecdsaP256Template = tpm2.TPMTPublic{
+	ecdsaP384Template = ecdsaTemplate(tpm2.TPMECCNistP384, tpm2.TPMAlgSHA384)
+	ecdsaP256Template = ecdsaTemplate(tpm2.TPMECCNistP256, tpm2.TPMAlgSHA256)
+)
+
+func ecdsaTemplate(curve tpm2.TPMECCCurve, hashAlg tpm2.TPMIAlgHash) tpm2.TPMTPublic {
+	return tpm2.TPMTPublic{
 		Type:    tpm2.TPMAlgECC,
 		NameAlg: tpm2.TPMAlgSHA256,
 		ObjectAttributes: tpm2.TPMAObject{
@@ -313,10 +324,10 @@ var (
 					Scheme: tpm2.TPMAlgECDSA,
 					Details: tpm2.NewTPMUAsymScheme(
 						tpm2.TPMAlgECDSA,
-						&tpm2.TPMSSigSchemeECDSA{HashAlg: tpm2.TPMAlgSHA256},
+						&tpm2.TPMSSigSchemeECDSA{HashAlg: hashAlg},
 					),
 				},
-				CurveID: tpm2.TPMECCNistP256,
+				CurveID: curve,
 				KDF: tpm2.TPMTKDFScheme{
 					Scheme: tpm2.TPMAlgNull,
 				},
@@ -330,7 +341,25 @@ var (
 			},
 		),
 	}
-)
+}
+
+func selectECDSATemplate(t transport.TPM) (tpm2.TPMTPublic, error) {
+	testCmd := tpm2.TestParms{
+		Parameters: tpm2.TPMTPublicParms{
+			Type:       ecdsaP384Template.Type,
+			Parameters: ecdsaP384Template.Parameters,
+		},
+	}
+	_, err := testCmd.Execute(t)
+	if err == nil {
+		return ecdsaP384Template, nil
+	}
+	if errors.Is(err, tpm2.TPMRCCurve) || errors.Is(err, tpm2.TPMRCHash) || errors.Is(err, tpm2.TPMRCScheme) {
+		slog.Info("tpm does not support P-384/SHA-384, using P-256/SHA-256", "error", err)
+		return ecdsaP256Template, nil
+	}
+	return tpm2.TPMTPublic{}, fmt.Errorf("test P-384/SHA-384 parameters: %w", err)
+}
 
 type srkContext struct {
 	handle    tpm2.AuthHandle
@@ -433,7 +462,7 @@ func extractECDSAPublicKey(pubTpm tpm2.TPM2BPublic) (*ecdsa.PublicKey, error) {
 		return nil, fmt.Errorf("get ecc parameters: %w", err)
 	}
 
-	if eccParms.CurveID != tpm2.TPMECCNistP256 {
+	if eccParms.CurveID != tpm2.TPMECCNistP384 && eccParms.CurveID != tpm2.TPMECCNistP256 {
 		return nil, fmt.Errorf("unsupported elliptic curve: %v", eccParms.CurveID)
 	}
 

@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/go-tpm-tools/simulator"
+	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 	"golang.org/x/crypto/ssh"
 
@@ -22,39 +24,47 @@ import (
 )
 
 type simulatorTransport struct {
-	sim *simulator.Simulator
+	transport.TPMCloser
+	failCommand  tpm2.TPMCC
+	responseCode tpm2.TPMRC
 }
 
 func (s *simulatorTransport) Send(input []byte) ([]byte, error) {
-	if _, err := s.sim.Write(input); err != nil {
-		return nil, err
+	if s.failCommand != 0 {
+		header, err := tpm2.Unmarshal[tpm2.TPMCmdHeader](input)
+		if err != nil {
+			return nil, err
+		}
+		if header.CommandCode == s.failCommand {
+			s.failCommand = 0
+			return tpm2.Marshal(tpm2.TPMRspHeader{
+				Tag:          tpm2.TPMSTNoSessions,
+				Length:       10,
+				ResponseCode: s.responseCode,
+			}), nil
+		}
 	}
-	resp := make([]byte, 4096)
-	n, err := s.sim.Read(resp)
-	if err != nil {
-		return nil, err
-	}
-	return resp[:n], nil
+	return s.TPMCloser.Send(input)
 }
 
-func (s *simulatorTransport) Close() error {
-	return s.sim.Close()
-}
-
-func simulatorOpener() tpm.Opener {
+func simulatorOpener(failCommand tpm2.TPMCC, responseCode tpm2.TPMRC) tpm.Opener {
 	return func(_ string) (transport.TPMCloser, error) {
 		sim, err := simulator.GetWithFixedSeedInsecure(1)
 		if err != nil {
 			return nil, err
 		}
-		return &simulatorTransport{sim: sim}, nil
+		return &simulatorTransport{
+			TPMCloser:    transport.FromReadWriteCloser(sim),
+			failCommand:  failCommand,
+			responseCode: responseCode,
+		}, nil
 	}
 }
 
 func TestBastionSSHServerTPM(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-	opener := simulatorOpener()
+	opener := simulatorOpener(0, tpm2.TPMRCSuccess)
 
 	t.Run("credential_providers", func(t *testing.T) {
 		t.Run("tpm", func(t *testing.T) {
@@ -129,7 +139,7 @@ func TestBastionSSHServerTPM(t *testing.T) {
 					t.Errorf("failed to sign data: %v", err)
 					return
 				}
-				if sig.Format != "ecdsa-sha2-nistp256" || len(sig.Blob) == 0 {
+				if sig.Format != ssh.KeyAlgoECDSA384 || len(sig.Blob) == 0 {
 					t.Errorf("unexpected signature: format=%q, blob_len=%d", sig.Format, len(sig.Blob))
 					return
 				}
@@ -152,6 +162,7 @@ func TestBastionSSHServerTPM(t *testing.T) {
 					return
 				}
 
+				keyOpts.Opener = simulatorOpener(tpm2.TPMCCTestParms, tpm2.TPMRCFailure)
 				reloaded, err := tpm.NewBlobSigner("simulator", blobPath, keyOpts)
 				if err != nil {
 					t.Errorf("failed to reload blob signer from existing blob: %v", err)
@@ -161,6 +172,53 @@ func TestBastionSSHServerTPM(t *testing.T) {
 				if reloadedKey := marshalAuthorizedKey(reloaded.PublicKey()); reloadedKey != publicKey {
 					t.Errorf("expected reloaded public key %q, got %q", publicKey, reloadedKey)
 					return
+				}
+			})
+
+			t.Run("key_curve", func(t *testing.T) {
+				const rcParameter1 tpm2.TPMRC = 0x140 // TPM_RC_P | TPM_RC_1
+
+				tests := []struct {
+					name         string
+					failCommand  tpm2.TPMCC
+					responseCode tpm2.TPMRC
+					wantKeyType  string
+				}{
+					{name: "unsupported_curve", failCommand: tpm2.TPMCCTestParms, responseCode: tpm2.TPMRCCurve | rcParameter1, wantKeyType: ssh.KeyAlgoECDSA256},
+					{name: "unsupported_hash", failCommand: tpm2.TPMCCTestParms, responseCode: tpm2.TPMRCHash | rcParameter1, wantKeyType: ssh.KeyAlgoECDSA256},
+					{name: "unsupported_scheme", failCommand: tpm2.TPMCCTestParms, responseCode: tpm2.TPMRCScheme | rcParameter1, wantKeyType: ssh.KeyAlgoECDSA256},
+					{name: "device_failure", failCommand: tpm2.TPMCCTestParms, responseCode: tpm2.TPMRCFailure},
+					{name: "authorization_failure", failCommand: tpm2.TPMCCCreate, responseCode: tpm2.TPMRCBadAuth},
+					{name: "signing_failure", failCommand: tpm2.TPMCCSign, responseCode: tpm2.TPMRCScheme},
+				}
+
+				for _, tt := range tests {
+					t.Run(tt.name, func(t *testing.T) {
+						blobPath := filepath.Join(t.TempDir(), "test.blob")
+						keyOpts := &tpm.KeyOptions{
+							Opener: simulatorOpener(tt.failCommand, tt.responseCode),
+						}
+						signer, err := tpm.NewBlobSigner("simulator", blobPath, keyOpts)
+						if signer != nil {
+							defer func() { _ = signer.Close() }()
+						}
+						if tt.wantKeyType == "" {
+							if !errors.Is(err, tt.responseCode) {
+								t.Errorf("expected %v, got %v", tt.responseCode, err)
+							}
+							if _, err := os.Stat(blobPath); !os.IsNotExist(err) {
+								t.Errorf("expected no key blob after provisioning failed, got %v", err)
+							}
+							return
+						}
+						if err != nil {
+							t.Errorf("failed to create blob signer: %v", err)
+							return
+						}
+						if got := signer.PublicKey().Type(); got != tt.wantKeyType {
+							t.Errorf("unexpected key type: got %q, want %q", got, tt.wantKeyType)
+						}
+					})
 				}
 			})
 
@@ -178,18 +236,12 @@ func TestBastionSSHServerTPM(t *testing.T) {
 				defer func() { _ = provider.Close() }()
 
 				publicKey := provider.PublicKey()
-				if publicKey == nil || publicKey.Type() != "ecdsa-sha2-nistp256" {
+				if publicKey == nil || publicKey.Type() != ssh.KeyAlgoECDSA384 {
 					t.Errorf("unexpected public key: %v", publicKey)
 					return
 				}
 
-				authMethod, err := provider.GetAuthMethod(t.Context(), "user", "host", "22")
-				if err != nil || authMethod == nil {
-					t.Errorf("failed to get auth method: %v", err)
-					return
-				}
-
-				bastionPubKeyStr := marshalAuthorizedKey(provider.PublicKey())
+				bastionPubKeyStr := marshalAuthorizedKey(publicKey)
 				mockSrv, err := setupMockServer(t, mock.WithPublicKeyCallback(func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 					if marshalAuthorizedKey(key) == bastionPubKeyStr {
 						return &ssh.Permissions{}, nil

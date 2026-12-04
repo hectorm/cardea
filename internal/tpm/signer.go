@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"fmt"
 	"io"
 	"log/slog"
@@ -44,6 +45,7 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 	if opts == nil {
 		opts = &KeyOptions{}
 	}
+
 	if len(opts.KeyAuth) > sha256.Size {
 		return nil, fmt.Errorf("tpm key auth must be at most %d bytes, got %d", sha256.Size, len(opts.KeyAuth))
 	}
@@ -72,6 +74,7 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 	var srk srkContext
 	var key tpm2.NamedHandle
 	var pubKey *ecdsa.PublicKey
+	var newBlob *KeyBlob
 
 	defer func() {
 		if err == nil {
@@ -109,21 +112,10 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 		}
 		slog.Debug("tpm key loaded", "blob", blobPath)
 	case os.IsNotExist(readErr):
-		var blob *KeyBlob
-		blob, key, pubKey, err = createKeyBlob(t, srk.handle, opts)
+		newBlob, key, pubKey, err = createKeyBlob(t, srk.handle, opts)
 		if err != nil {
 			return nil, fmt.Errorf("create blob: %w", err)
 		}
-
-		serialized, err := blob.Marshal()
-		if err != nil {
-			return nil, fmt.Errorf("marshal blob: %w", err)
-		}
-
-		if err := disk.WriteFile(blobPath, serialized, 0o600); err != nil {
-			return nil, fmt.Errorf("write blob: %w", err)
-		}
-		slog.Debug("tpm key created", "blob", blobPath)
 	default:
 		return nil, fmt.Errorf("read blob: %w", readErr)
 	}
@@ -152,6 +144,17 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 		return nil, fmt.Errorf("key self-test: %w", err)
 	}
 
+	if newBlob != nil {
+		serialized, err := newBlob.Marshal()
+		if err != nil {
+			return nil, fmt.Errorf("marshal blob: %w", err)
+		}
+		if err := disk.WriteFile(blobPath, serialized, 0o600); err != nil {
+			return nil, fmt.Errorf("write blob: %w", err)
+		}
+		slog.Debug("tpm key created", "blob", blobPath, "curve", pubKey.Params().Name)
+	}
+
 	return signer, nil
 }
 
@@ -167,7 +170,19 @@ func (s *BlobSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
 		return nil, fmt.Errorf("signer closed")
 	}
 
-	digest := sha256.Sum256(data)
+	var digest []byte
+	var hashAlg tpm2.TPMIAlgHash
+	switch s.sshPubKey.Type() {
+	case ssh.KeyAlgoECDSA384:
+		sum := sha512.Sum384(data)
+		digest, hashAlg = sum[:], tpm2.TPMAlgSHA384
+	case ssh.KeyAlgoECDSA256:
+		sum := sha256.Sum256(data)
+		digest, hashAlg = sum[:], tpm2.TPMAlgSHA256
+	default:
+		return nil, fmt.Errorf("unsupported signing key type: %s", s.sshPubKey.Type())
+	}
+
 	keyHandle := tpm2.AuthHandle{
 		Handle: s.key.Handle,
 		Name:   s.key.Name,
@@ -175,12 +190,12 @@ func (s *BlobSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
 	}
 	signCmd := tpm2.Sign{
 		KeyHandle: keyHandle,
-		Digest:    tpm2.TPM2BDigest{Buffer: digest[:]},
+		Digest:    tpm2.TPM2BDigest{Buffer: digest},
 		InScheme: tpm2.TPMTSigScheme{
 			Scheme: tpm2.TPMAlgECDSA,
 			Details: tpm2.NewTPMUSigScheme(
 				tpm2.TPMAlgECDSA,
-				&tpm2.TPMSSchemeHash{HashAlg: tpm2.TPMAlgSHA256},
+				&tpm2.TPMSSchemeHash{HashAlg: hashAlg},
 			),
 		},
 		Validation: tpm2.TPMTTKHashCheck{
