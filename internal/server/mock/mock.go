@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 type Server struct {
 	sshServerConfig   *ssh.ServerConfig
 	signer            ssh.Signer
+	hostKeyTypes      []string
 	publicKeyCallback func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error)
 	listener          net.Listener
 	connMap           sync.Map
@@ -62,7 +64,9 @@ func NewServer(opts ...Option) (*Server, error) {
 	}
 
 	srv.sshServerConfig.PublicKeyCallback = srv.publicKeyCallback
-	srv.sshServerConfig.AddHostKey(srv.signer)
+	if err := srv.addHostKey(srv.signer); err != nil {
+		return nil, err
+	}
 
 	// #nosec G118 - Cancel is called in Server.Stop()
 	srv.ctx, srv.cancel = context.WithCancel(context.Background())
@@ -86,8 +90,7 @@ func WithSigner(signer ssh.Signer) Option {
 
 func WithAdditionalHostKey(signer ssh.Signer) Option {
 	return func(srv *Server) error {
-		srv.sshServerConfig.AddHostKey(signer)
-		return nil
+		return srv.addHostKey(signer)
 	}
 }
 
@@ -196,6 +199,19 @@ func (srv *Server) Signer() ssh.Signer {
 
 func (srv *Server) Done() <-chan struct{} {
 	return srv.done
+}
+
+func (srv *Server) addHostKey(signer ssh.Signer) error {
+	if signer == nil {
+		return fmt.Errorf("nil host key")
+	}
+	keyType := signer.PublicKey().Type()
+	if slices.Contains(srv.hostKeyTypes, keyType) {
+		return fmt.Errorf("duplicate host key type %q", keyType)
+	}
+	srv.sshServerConfig.AddHostKey(signer)
+	srv.hostKeyTypes = append(srv.hostKeyTypes, keyType)
+	return nil
 }
 
 func (srv *Server) handleConnection(tcpConn net.Conn) error {

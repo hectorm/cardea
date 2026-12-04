@@ -27,6 +27,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/hectorm/cardea/internal/config"
+	"github.com/hectorm/cardea/internal/credential"
 	"github.com/hectorm/cardea/internal/health"
 	"github.com/hectorm/cardea/internal/server/mock"
 	"github.com/hectorm/cardea/pkg/authkeys"
@@ -175,6 +176,8 @@ func generateHostSigner(t testing.TB, algo string) ssh.Signer {
 		key, err = mldsa.GenerateKey(mldsa.MLDSA65())
 	case ssh.KeyAlgoMLDSA87:
 		key, err = mldsa.GenerateKey(mldsa.MLDSA87())
+	case ssh.KeyAlgoMLDSA44Ed25519:
+		key, err = ssh.GenerateCompositeKey(algo)
 	default:
 		t.Fatalf("unsupported host key algorithm %q", algo)
 	}
@@ -213,6 +216,42 @@ func connectToServer(t testing.TB, cli *ssh.ClientConfig, srv *Server) (*ssh.Cli
 	t.Helper()
 
 	conn, err := ssh.Dial("tcp", srv.Address().String(), cli)
+	if err != nil {
+		return nil, err
+	}
+
+	t.Cleanup(func() {
+		_ = conn.Close()
+	})
+
+	return conn, nil
+}
+
+func connectToBackend(t testing.TB, keys []ssh.Signer, opts ...mock.Option) (*ssh.Client, error) {
+	t.Helper()
+
+	mockSrv, err := setupMockServer(t, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to setup mock server: %w", err)
+	}
+	addr := mockSrv.Address().String()
+
+	var pins []string
+	for _, signer := range keys {
+		pins = append(pins, knownhosts.Line([]string{addr}, signer.PublicKey()))
+	}
+
+	bastionSrv, err := setupBastionServer(t, "", strings.Join(pins, "\n"))
+	if err != nil {
+		return nil, fmt.Errorf("failed to setup bastion server: %w", err)
+	}
+
+	target, err := authkeys.ParsePermitConnect("alice@" + addr)
+	if err != nil {
+		return nil, err
+	}
+
+	conn, err := bastionSrv.newBackendConnection(target)
 	if err != nil {
 		return nil, err
 	}
@@ -2729,7 +2768,7 @@ func TestBastionSSHServer(t *testing.T) {
 
 		supportedHostKeys := ssh.SupportedAlgorithms().HostKeys
 		var mldsaAlgos []string
-		for _, algo := range []string{ssh.KeyAlgoMLDSA44, ssh.KeyAlgoMLDSA65, ssh.KeyAlgoMLDSA87} {
+		for _, algo := range []string{ssh.KeyAlgoMLDSA44, ssh.KeyAlgoMLDSA65, ssh.KeyAlgoMLDSA87, ssh.KeyAlgoMLDSA44Ed25519} {
 			if slices.Contains(supportedHostKeys, algo) {
 				mldsaAlgos = append(mldsaAlgos, algo)
 			}
@@ -2746,43 +2785,12 @@ func TestBastionSSHServer(t *testing.T) {
 			unpinnedP256 := generateHostSigner(t, ssh.KeyAlgoECDSA256)
 			untrustedCA := generateHostSigner(t, ssh.KeyAlgoED25519)
 
-			connectToBackend := func(t testing.TB, opts ...mock.Option) (*ssh.Client, error) {
-				t.Helper()
-
-				mockSrv, err := setupMockServer(t, opts...)
-				if err != nil {
-					return nil, fmt.Errorf("failed to setup mock server: %w", err)
-				}
-				addr := mockSrv.Address().String()
-				var pins []string
-				for _, signer := range pinnedKeys {
-					pins = append(pins, knownhosts.Line([]string{addr}, signer.PublicKey()))
-				}
-				bastionSrv, err := setupBastionServer(t, "", strings.Join(pins, "\n"))
-				if err != nil {
-					return nil, fmt.Errorf("failed to setup bastion server: %w", err)
-				}
-				target, err := authkeys.ParsePermitConnect("alice@" + addr)
-				if err != nil {
-					return nil, err
-				}
-				conn, err := bastionSrv.newBackendConnection(target)
-				if err != nil {
-					return nil, err
-				}
-
-				t.Cleanup(func() {
-					_ = conn.Close()
-				})
-
-				return conn, nil
-			}
-
 			for _, signer := range pinnedKeys {
-				t.Run("match/"+signer.PublicKey().Type(), func(t *testing.T) {
+				algo := signer.PublicKey().Type()
+				t.Run("match/"+algo, func(t *testing.T) {
+					// The backend also offers an unpinned key and a certificate from an untrusted CA.
 					cert := signHostCertificate(t, signer, untrustedCA)
-					// The Go SSH client would prefer the unpinned P-256 key with its default algorithms
-					conn, err := connectToBackend(t,
+					conn, err := connectToBackend(t, pinnedKeys,
 						mock.WithSigner(signer),
 						mock.WithAdditionalHostKey(unpinnedP256),
 						mock.WithAdditionalHostKey(cert),
@@ -2792,23 +2800,89 @@ func TestBastionSSHServer(t *testing.T) {
 						return
 					}
 
-					got := conn.Conn.(ssh.AlgorithmsConnMetadata).Algorithms().HostKey
-					if want := signer.PublicKey().Type(); got != want {
-						t.Errorf("negotiated host key algorithm: got %q, want %q", got, want)
+					if got := conn.Conn.(ssh.AlgorithmsConnMetadata).Algorithms().HostKey; got != algo {
+						t.Errorf("negotiated host key algorithm: got %q, want %q", got, algo)
+					}
+				})
+
+				t.Run("mismatch/"+algo, func(t *testing.T) {
+					unpinned := generateHostSigner(t, algo)
+					_, err := connectToBackend(t, pinnedKeys, mock.WithSigner(unpinned))
+					if err == nil {
+						t.Errorf("accepted an unpinned %s host key", algo)
+						return
+					}
+
+					var mismatch *knownhosts.KeyError
+					if !errors.As(err, &mismatch) || len(mismatch.Want) == 0 {
+						t.Errorf("expected a host key mismatch, got %v", err)
 					}
 				})
 			}
 
-			t.Run("mismatch/"+ssh.KeyAlgoED25519, func(t *testing.T) {
-				unpinnedEd25519 := generateHostSigner(t, ssh.KeyAlgoED25519)
-				_, err := connectToBackend(t, mock.WithSigner(unpinnedEd25519))
-				if err == nil {
-					t.Error("accepted an unpinned Ed25519 host key")
+			t.Run("bastion_key_is_pinned", func(t *testing.T) {
+				privateKeyPath := filepath.Join(t.TempDir(), "private_key")
+				provider, err := credential.NewFileKeyProvider(privateKeyPath, "")
+				if err != nil {
+					t.Errorf("failed to create file key provider: %v", err)
 					return
 				}
-				var mismatch *knownhosts.KeyError
-				if !errors.As(err, &mismatch) || len(mismatch.Want) == 0 {
-					t.Errorf("expected a host key mismatch, got %v", err)
+
+				hosts := []string{mockAddr.String()}
+				backendKey := generateHostSigner(t, ssh.KeyAlgoECDSA384).PublicKey()
+				pins := knownhosts.Line(hosts, provider.PublicKey()) + "\n" + knownhosts.Line(hosts, backendKey)
+				bastionSrv, err := setupBastionServer(t, "", pins, WithCredentialProvider(provider))
+				if err != nil {
+					t.Errorf("failed to setup bastion server: %v", err)
+					return
+				}
+
+				offered, err := bastionSrv.hostKeyAlgorithms(mockAddr.String())
+				if err != nil {
+					t.Errorf("failed to get host key algorithms: %v", err)
+					return
+				}
+
+				for _, key := range []ssh.PublicKey{provider.PublicKey(), backendKey} {
+					if !slices.Contains(offered, key.Type()) {
+						t.Errorf("missing pinned host key algorithm %q in %v", key.Type(), offered)
+					}
+				}
+			})
+
+			t.Run("composite_and_ed25519", func(t *testing.T) {
+				if !slices.Contains(supportedHostKeys, ssh.KeyAlgoMLDSA44Ed25519) {
+					t.Skipf("%s is unavailable in this build", ssh.KeyAlgoMLDSA44Ed25519)
+				}
+
+				compositeHost := generateHostSigner(t, ssh.KeyAlgoMLDSA44Ed25519)
+				ed25519Host := generateHostSigner(t, ssh.KeyAlgoED25519)
+
+				tests := []struct {
+					name     string
+					pins     []ssh.Signer
+					expected string
+				}{
+					{name: "composite_only", pins: []ssh.Signer{compositeHost}, expected: ssh.KeyAlgoMLDSA44Ed25519},
+					{name: "composite_first", pins: []ssh.Signer{compositeHost, ed25519Host}, expected: ssh.KeyAlgoMLDSA44Ed25519},
+					{name: "ed25519_first", pins: []ssh.Signer{ed25519Host, compositeHost}, expected: ssh.KeyAlgoED25519},
+				}
+
+				for _, tt := range tests {
+					t.Run(tt.name, func(t *testing.T) {
+						conn, err := connectToBackend(t, tt.pins,
+							mock.WithSigner(ed25519Host),
+							mock.WithAdditionalHostKey(compositeHost),
+						)
+						if err != nil {
+							t.Errorf("failed to connect with pinned host key: %v", err)
+							return
+						}
+
+						if got := conn.Conn.(ssh.AlgorithmsConnMetadata).Algorithms().HostKey; got != tt.expected {
+							t.Errorf("negotiated host key algorithm: got %q, want %q", got, tt.expected)
+						}
+					})
 				}
 			})
 		})
@@ -2826,7 +2900,7 @@ func TestBastionSSHServer(t *testing.T) {
 					t.Errorf("failed to get host key algorithms: %v", err)
 					return
 				}
-				for _, cert := range []string{ssh.CertAlgoMLDSA44v01Go, ssh.CertAlgoMLDSA65v01Go, ssh.CertAlgoMLDSA87v01Go} {
+				for _, cert := range []string{ssh.CertAlgoMLDSA44v01Go, ssh.CertAlgoMLDSA65v01Go, ssh.CertAlgoMLDSA87v01Go, ssh.CertAlgoMLDSA44Ed25519} {
 					if got, want := slices.Contains(offered, cert), slices.Contains(supportedHostKeys, cert); got != want {
 						t.Errorf("%s offered = %t, available in this build = %t", cert, got, want)
 					}

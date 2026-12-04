@@ -1660,9 +1660,8 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 	srv.hostKeysMu.RUnlock()
 
 	remote := &net.TCPAddr{IP: net.IPv4zero, Port: 22}
-	key := srv.signer.PublicKey()
 
-	if cbErr := hkDB.cb(host, remote, key); cbErr != nil {
+	if cbErr := hkDB.cb(host, remote, hostKeyProbe{}); cbErr != nil {
 		var khErr *knownhosts.KeyError
 		if errors.As(cbErr, &khErr) && len(khErr.Want) > 0 {
 			// Prefer cert algorithms if a CA matches, like OpenSSH's order_hostkeyalgs.
@@ -1697,7 +1696,12 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 					addCert(ssh.CertAlgoRSASHA512v01)
 					addCert(ssh.CertAlgoRSASHA256v01)
 					supported := ssh.SupportedAlgorithms().HostKeys
-					for _, cert := range []string{ssh.CertAlgoMLDSA44v01Go, ssh.CertAlgoMLDSA65v01Go, ssh.CertAlgoMLDSA87v01Go} {
+					for _, cert := range []string{
+						ssh.CertAlgoMLDSA44v01Go,
+						ssh.CertAlgoMLDSA65v01Go,
+						ssh.CertAlgoMLDSA87v01Go,
+						ssh.CertAlgoMLDSA44Ed25519,
+					} {
 						if slices.Contains(supported, cert) {
 							addCert(cert)
 						}
@@ -1723,6 +1727,11 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 				case ssh.KeyAlgoECDSA521:
 					addBase(ssh.KeyAlgoECDSA521)
 					addCert(ssh.CertAlgoECDSA521v01)
+				case ssh.KeyAlgoRSA:
+					addBase(ssh.KeyAlgoRSASHA512)
+					addCert(ssh.CertAlgoRSASHA512v01)
+					addBase(ssh.KeyAlgoRSASHA256)
+					addCert(ssh.CertAlgoRSASHA256v01)
 				case ssh.KeyAlgoMLDSA44:
 					addBase(ssh.KeyAlgoMLDSA44)
 					addCert(ssh.CertAlgoMLDSA44v01Go)
@@ -1732,11 +1741,9 @@ func (srv *Server) hostKeyAlgorithms(host string) ([]string, error) {
 				case ssh.KeyAlgoMLDSA87:
 					addBase(ssh.KeyAlgoMLDSA87)
 					addCert(ssh.CertAlgoMLDSA87v01Go)
-				case ssh.KeyAlgoRSA:
-					addBase(ssh.KeyAlgoRSASHA512)
-					addCert(ssh.CertAlgoRSASHA512v01)
-					addBase(ssh.KeyAlgoRSASHA256)
-					addCert(ssh.CertAlgoRSASHA256v01)
+				case ssh.KeyAlgoMLDSA44Ed25519:
+					addBase(ssh.KeyAlgoMLDSA44Ed25519)
+					addCert(ssh.CertAlgoMLDSA44Ed25519)
 				}
 			}
 			if hasCA {
