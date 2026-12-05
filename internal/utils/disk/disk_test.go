@@ -1,6 +1,8 @@
 package disk
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -124,7 +126,7 @@ func TestDisk(t *testing.T) {
 		})
 	})
 
-	t.Run("write_file", func(t *testing.T) {
+	t.Run("create_file", func(t *testing.T) {
 		t.Run("existing_file", func(t *testing.T) {
 			tempDir := t.TempDir()
 			path := filepath.Join(tempDir, "existing.txt")
@@ -134,8 +136,8 @@ func TestDisk(t *testing.T) {
 				return
 			}
 
-			if err := WriteFile(path, []byte("new content"), 0600); err != nil {
-				t.Errorf("writing to existing file should succeed: %v", err)
+			if err := CreateFile(path, []byte("new content"), 0600); !errors.Is(err, fs.ErrExist) {
+				t.Errorf("creating an existing file should fail, got %v", err)
 				return
 			}
 
@@ -151,8 +153,8 @@ func TestDisk(t *testing.T) {
 				t.Errorf("failed to read back file: %v", err)
 				return
 			}
-			if string(data) != "new content" {
-				t.Errorf("expected %q, got %q", "new content", string(data))
+			if string(data) != "original" {
+				t.Errorf("expected %q, got %q", "original", string(data))
 				return
 			}
 		})
@@ -162,7 +164,7 @@ func TestDisk(t *testing.T) {
 			path := filepath.Join(tempDir, "new.txt")
 			content := []byte("new content")
 
-			if err := WriteFile(path, content, 0600); err != nil {
+			if err := CreateFile(path, content, 0600); err != nil {
 				t.Errorf("failed to write file: %v", err)
 				return
 			}
@@ -185,6 +187,11 @@ func TestDisk(t *testing.T) {
 				return
 			}
 
+			if entries, err := os.ReadDir(tempDir); err != nil || len(entries) != 1 {
+				t.Errorf("expected only the new file, got %d entries (%v)", len(entries), err)
+				return
+			}
+
 			if runtime.GOOS != "windows" {
 				info, err := os.Stat(path)
 				if err != nil {
@@ -203,7 +210,7 @@ func TestDisk(t *testing.T) {
 			tempDir := t.TempDir()
 			path := filepath.Join(tempDir, "non_existent_dir", "test.txt")
 
-			err := WriteFile(path, []byte("content"), 0600)
+			err := CreateFile(path, []byte("content"), 0600)
 			if err == nil {
 				t.Error("writing to non-existent directory should fail")
 				return

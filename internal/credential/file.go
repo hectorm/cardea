@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -22,17 +24,13 @@ type FileKeyProvider struct {
 func NewFileKeyProvider(keyPath, passphrase string) (*FileKeyProvider, error) {
 	keyPath = filepath.Clean(keyPath)
 
-	var signer ssh.Signer
-	var err error
-
-	if _, statErr := os.Stat(keyPath); os.IsNotExist(statErr) {
-		signer, err = createKey(keyPath, passphrase)
-	} else if statErr == nil {
-		signer, err = loadKey(keyPath, passphrase)
-	} else {
-		return nil, statErr
+	if !exists(keyPath) {
+		if err := createKey(keyPath, passphrase); err != nil {
+			return nil, err
+		}
 	}
 
+	signer, err := loadKey(keyPath, passphrase)
 	if err != nil {
 		return nil, err
 	}
@@ -56,10 +54,15 @@ func (p *FileKeyProvider) Close() error {
 	return nil
 }
 
-func createKey(keyPath, passphrase string) (ssh.Signer, error) {
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return !os.IsNotExist(err)
+}
+
+func createKey(keyPath, passphrase string) error {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	var pemBlock *pem.Block
@@ -69,14 +72,15 @@ func createKey(keyPath, passphrase string) (ssh.Signer, error) {
 		pemBlock, err = ssh.MarshalPrivateKey(privateKey, "")
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	if err := disk.WriteFile(keyPath, pem.EncodeToMemory(pemBlock), 0600); err != nil {
-		return nil, err
+	// Another replica may have created the file
+	if err := disk.CreateFile(keyPath, pem.EncodeToMemory(pemBlock), 0600); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
 	}
 
-	return ssh.NewSignerFromKey(privateKey)
+	return nil
 }
 
 func loadKey(keyPath, passphrase string) (ssh.Signer, error) {

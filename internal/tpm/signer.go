@@ -149,7 +149,7 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 		if err != nil {
 			return nil, fmt.Errorf("marshal blob: %w", err)
 		}
-		if err := disk.WriteFile(blobPath, serialized, 0o600); err != nil {
+		if err := disk.CreateFile(blobPath, serialized, 0o600); err != nil {
 			return nil, fmt.Errorf("write blob: %w", err)
 		}
 		slog.Debug("tpm key created", "blob", blobPath, "curve", pubKey.Params().Name)

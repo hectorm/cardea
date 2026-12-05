@@ -3,8 +3,10 @@ package disk
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -29,7 +31,7 @@ func ReadFile(path string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-func WriteFile(path string, data []byte, perm os.FileMode) error {
+func CreateFile(path string, data []byte, perm os.FileMode) error {
 	path = filepath.Clean(path)
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
@@ -50,12 +52,9 @@ func WriteFile(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 
-	ok := false
 	defer func() {
 		_ = tmp.Close()
-		if !ok {
-			_ = root.Remove(tmpName)
-		}
+		_ = root.Remove(tmpName)
 	}()
 
 	if _, err := tmp.Write(data); err != nil {
@@ -68,14 +67,15 @@ func WriteFile(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 
-	if err := root.Rename(tmpName, base); err != nil {
+	// A link fails if the file exists
+	err = root.Link(tmpName, base)
+	if errors.Is(err, errors.ErrUnsupported) || errors.Is(err, fs.ErrPermission) {
+		// File system without hard links
+		err = root.Rename(tmpName, base)
+	}
+	if err != nil {
 		return err
 	}
 
-	if err := SyncDir(dir); err != nil {
-		return err
-	}
-
-	ok = true
-	return nil
+	return SyncDir(dir)
 }
