@@ -49,6 +49,7 @@ var (
 	License    = "EUPL-v1.2-or-later, https://interoperable-europe.ec.europa.eu/collection/eupl"
 	Repository = "https://github.com/hectorm/cardea"
 	Version    = "dev"
+	ConfDir    = "/etc/cardea"
 )
 
 func NewConfig() *Config {
@@ -85,7 +86,7 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.PrivateKeyFile,
 		"private-key-file",
-		env.StringEnv("/etc/cardea/private_key", "CARDEA_PRIVATE_KEY_FILE"),
+		env.StringEnv(filepath.Join(ConfDir, "private_key"), "CARDEA_PRIVATE_KEY_FILE"),
 		"path to the host private key (env CARDEA_PRIVATE_KEY_FILE)",
 	)
 
@@ -139,7 +140,7 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.TPMKeyFile,
 		"tpm-key-file",
-		env.StringEnv("/etc/cardea/tpm_key.blob", "CARDEA_TPM_KEY_FILE"),
+		env.StringEnv(filepath.Join(ConfDir, "tpm_key.blob"), "CARDEA_TPM_KEY_FILE"),
 		"path to the key blob (env CARDEA_TPM_KEY_FILE)",
 	)
 
@@ -160,14 +161,14 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.AuthorizedKeysFile,
 		"authorized-keys-file",
-		env.StringEnv("/etc/cardea/authorized_keys", "CARDEA_AUTHORIZED_KEYS_FILE"),
+		env.StringEnv(filepath.Join(ConfDir, "authorized_keys"), "CARDEA_AUTHORIZED_KEYS_FILE"),
 		"path to the authorized keys file (env CARDEA_AUTHORIZED_KEYS_FILE)",
 	)
 
 	flag.StringVar(
 		&config.KnownHostsFile,
 		"known-hosts-file",
-		env.StringEnv("/etc/cardea/known_hosts", "CARDEA_KNOWN_HOSTS_FILE"),
+		env.StringEnv(filepath.Join(ConfDir, "known_hosts"), "CARDEA_KNOWN_HOSTS_FILE"),
 		"path to the known hosts file (env CARDEA_KNOWN_HOSTS_FILE)",
 	)
 

@@ -18,6 +18,7 @@ RUN go mod download
 COPY ./ ./
 RUN make test
 RUN make build \
+		pkgsysconfdir=/data \
 		GOOS="${TARGETOS-}" \
 		GOARCH="${TARGETARCH-}" \
 		GOARM="$([ "${TARGETARCH-}" != 'arm' ] || printf '%s' "${TARGETVARIANT#v}")"
@@ -37,10 +38,6 @@ COPY --from=build /rootfs/ /
 
 ENV CARDEA_LISTEN=:2222
 ENV CARDEA_HEALTH_LISTEN=:9222
-ENV CARDEA_PRIVATE_KEY_FILE=/data/private_key
-ENV CARDEA_TPM_KEY_FILE=/data/tpm_key.blob
-ENV CARDEA_AUTHORIZED_KEYS_FILE=/data/authorized_keys
-ENV CARDEA_KNOWN_HOSTS_FILE=/data/known_hosts
 ENV CARDEA_RECORDINGS_DIR=/data/recordings/
 
 USER 10022:10022

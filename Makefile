@@ -6,6 +6,8 @@ SHELL := /bin/sh
 prefix ?= /usr/local
 exec_prefix ?= $(prefix)
 bindir ?= $(exec_prefix)/bin
+sysconfdir ?= /etc
+pkgsysconfdir ?= $(sysconfdir)/cardea
 
 GIT ?= git
 GO ?= go
@@ -43,8 +45,10 @@ CGO_LDFLAGS ?=
 GOFLAGS ?=
 override GOFLAGS += -trimpath
 
+GO_MODULE := $(shell '$(GO)' list -m)
 GO_LDFLAGS ?= -s -w
-override GO_LDFLAGS += -X "$(shell '$(GO)' list -m)/internal/config.Version=$(VERSION)"
+override GO_LDFLAGS += -X "$(GO_MODULE)/internal/config.Version=$(VERSION)"
+override GO_LDFLAGS += -X "$(GO_MODULE)/internal/config.ConfDir=$(pkgsysconfdir)"
 
 GO_TEST_LDFLAGS = $(GO_LDFLAGS)
 ifneq ($(CGO_ENABLED),0)
