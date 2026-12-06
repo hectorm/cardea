@@ -168,7 +168,7 @@ Download from the [releases page](https://github.com/hectorm/cardea/releases). B
 Cardea uses a variation of the SSH authorized keys format to define access rules and options for each key.
 
 ```sh
-permitconnect="user1@host1:port1,user2@host2:port2",permitopen="host1:port1,host2:port2",command="cmd",no-pty,no-port-forwarding ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
+permitconnect="user1@host1:port1,user2@host2:port2",permitopen="host1:port1,host2:port2",command="cmd",no-pty,no-port-forwarding ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ...
 ```
 
 #### Required
@@ -267,11 +267,11 @@ The format supports comments, directives, line continuation, and pipe expansion:
 
 ```sh
 # === Keys ===
-#define ALICE_KEY ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... alice@example.com
-#define BOB_KEY ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... bob@example.com
-#define CAROL_KEY ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... carol@example.com
-#define DAVE_KEY ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... dave@example.com
-#define CI_KEY ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... deploy@ci
+#define ALICE_KEY ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ... alice@example.com
+#define BOB_KEY ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ... bob@example.com
+#define CAROL_KEY ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ... carol@example.com
+#define DAVE_KEY ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ... dave@example.com
+#define CI_KEY ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ... deploy@ci
 
 # === Teams ===
 #define SRE_TEAM ALICE_KEY | BOB_KEY
@@ -316,7 +316,7 @@ permitconnect="*@git.example.com:22" ALL_TEAMS | CI_KEY
 Cardea uses the standard OpenSSH known hosts format to verify backend server host keys when connecting from the bastion to backend servers.
 
 ```sh
-[host]:port ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
+[host]:port ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ...
 ```
 
 #### Unknown hosts policy
@@ -337,14 +337,14 @@ Cardea supports `@cert-authority` entries for SSH certificate-based host verific
 
 ```sh
 # Trust individual host keys
-[10.0.1.1]:22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
-[10.0.1.2]:22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
+[10.0.1.1]:22 ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ...
+[10.0.1.2]:22 ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ...
 
 # Trust a CA for all backend servers on port 22
-@cert-authority *:22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
+@cert-authority *:22 ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ...
 
 # Trust a CA for a specific domain
-@cert-authority *.internal:22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
+@cert-authority *.internal:22 ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQ...
 ```
 
 Using certificate authorities simplifies host key management in environments with many backend servers, as only the CA public key needs to be distributed rather than individual host keys.

@@ -13,9 +13,9 @@ import (
 
 func TestAuthkeys(t *testing.T) {
 	t.Run("parse_file", func(t *testing.T) {
-		aliceKeyAuth := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-		bobKeyAuth := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
-		carolKeyAuth := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+		aliceKeyAuth := "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw=="
+		bobKeyAuth := "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZgBBsceYRiDo1/18zbUMw7qBbaFNQaTYr/q6hIiGfwylok+NQt1+RLUwon3FtY2g=="
+		carolKeyAuth := "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgzkCszLwKrPi9r72PotonTszLZdEctw4b6TBFPBmW08+4xrfLajVkI8DugAkLQ5fQ=="
 
 		marshalKey := func(s string) string {
 			key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(s))
@@ -967,7 +967,7 @@ func TestAuthkeys(t *testing.T) {
 				},
 				// Null byte cases
 				{name: "null_byte_only", content: "\x00"},
-				{name: "null_byte_in_key_data", content: "permitconnect=\"*@example.com:22\" ssh-ed25519 AAAA\x00AAAA comment"},
+				{name: "null_byte_in_key_data", content: "permitconnect=\"*@example.com:22\" ecdsa-sha2-nistp384 AAAA\x00AAAA comment"},
 				{name: "null_byte_in_quoted_value", content: fmt.Sprintf("permitconnect=\"*@example.com:22\",command=\"a\x00b\" %s", aliceKeyAuth)},
 			}
 
@@ -988,7 +988,7 @@ func TestAuthkeys(t *testing.T) {
 		})
 
 		t.Run("warnings", func(t *testing.T) {
-			db, warnings, err := ParseFile([]byte(fmt.Sprintf("permitconnect=\"invalid\" %s\n", aliceKeyAuth)))
+			db, warnings, err := ParseFile(fmt.Appendf(nil, "permitconnect=\"invalid\" %s\n", aliceKeyAuth))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1003,7 +1003,7 @@ func TestAuthkeys(t *testing.T) {
 
 	t.Run("parse_line", func(t *testing.T) {
 		t.Run("valid", func(t *testing.T) {
-			line := []byte(`permitconnect="*@example.com:22" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA alice`)
+			line := []byte(`permitconnect="*@example.com:22" ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw== alice`)
 			opts, pubKey, err := ParseLine(line)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -1020,7 +1020,7 @@ func TestAuthkeys(t *testing.T) {
 		})
 
 		t.Run("missing_options", func(t *testing.T) {
-			line := []byte(`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA alice`)
+			line := []byte(`ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw== alice`)
 			_, _, err := ParseLine(line)
 			if err == nil {
 				t.Error("expected error, got nil")
@@ -1034,7 +1034,7 @@ func TestAuthkeys(t *testing.T) {
 
 	t.Run("parse_key", func(t *testing.T) {
 		t.Run("valid", func(t *testing.T) {
-			line := []byte(`permitconnect="*@example.com:22" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA alice`)
+			line := []byte(`permitconnect="*@example.com:22" ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw== alice`)
 			pubKey, comment, opts, err := ParseKey(line)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -1051,7 +1051,7 @@ func TestAuthkeys(t *testing.T) {
 		})
 
 		t.Run("bare_key", func(t *testing.T) {
-			line := []byte(`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA alice`)
+			line := []byte(`ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw== alice`)
 			pubKey, _, opts, err := ParseKey(line)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)

@@ -2,7 +2,8 @@ package mock
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -52,7 +53,7 @@ func NewServer(opts ...Option) (*Server, error) {
 	}
 
 	if srv.signer == nil {
-		_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+		privateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			return nil, err
 		}

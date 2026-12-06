@@ -11,7 +11,7 @@ import (
 func TestValidate(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	key := "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw=="
 
 	writeTemp := func(t *testing.T, content string) string {
 		t.Helper()
@@ -30,7 +30,7 @@ func TestValidate(t *testing.T) {
 	})
 
 	t.Run("authorized_keys_invalid", func(t *testing.T) {
-		cfg := &Config{AuthorizedKeysFile: writeTemp(t, `permitconnect="alice@10.0.1.1:22" ssh-ed25519 invalid`+"\n")}
+		cfg := &Config{AuthorizedKeysFile: writeTemp(t, `permitconnect="alice@10.0.1.1:22" ecdsa-sha2-nistp384 invalid`+"\n")}
 		if err := validateAuthorizedKeysFile(cfg); err == nil {
 			t.Error("expected error for invalid authorized_keys, got nil")
 		}
@@ -51,7 +51,7 @@ func TestValidate(t *testing.T) {
 	})
 
 	t.Run("known_hosts_invalid", func(t *testing.T) {
-		cfg := &Config{KnownHostsFile: writeTemp(t, "[10.0.1.1]:22 ssh-ed25519 invalid\n")}
+		cfg := &Config{KnownHostsFile: writeTemp(t, "[10.0.1.1]:22 ecdsa-sha2-nistp384 invalid\n")}
 		if err := validateKnownHostsFile(cfg); err == nil {
 			t.Error("expected error for invalid known_hosts, got nil")
 		}

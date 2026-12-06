@@ -138,7 +138,7 @@ func setupMockServer(t testing.TB, opts ...mock.Option) (*mock.Server, error) {
 func setupClient(t testing.TB) (*ssh.ClientConfig, ssh.PublicKey, error) {
 	t.Helper()
 
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2047,7 +2047,7 @@ func TestBastionSSHServer(t *testing.T) {
 			return
 		}
 		cli.User = fmt.Sprintf("alice@%s", mockAddr)
-		cliAuthorizedKeyStr := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		cliAuthorizedKeyStr := "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw=="
 
 		bastionSrv, err := setupBastionServer(t,
 			fmt.Sprintf(`permitconnect="alice@%s" %s`, mockAddr, cliAuthorizedKeyStr),
@@ -3055,7 +3055,7 @@ func TestBastionSSHServer(t *testing.T) {
 	t.Run("credential_providers", func(t *testing.T) {
 		t.Run("file", func(t *testing.T) {
 			t.Run("existing_with_passphrase", func(t *testing.T) {
-				_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+				privateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 				if err != nil {
 					t.Errorf("failed to generate private key: %v", err)
 					return
@@ -3114,7 +3114,7 @@ func TestBastionSSHServer(t *testing.T) {
 			})
 
 			t.Run("existing_without_passphrase", func(t *testing.T) {
-				_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+				privateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 				if err != nil {
 					t.Errorf("failed to generate private key: %v", err)
 					return
@@ -3190,7 +3190,7 @@ func TestBastionSSHServer(t *testing.T) {
 			})
 
 			t.Run("existing_with_passphrase_file", func(t *testing.T) {
-				_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+				privateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 				if err != nil {
 					t.Errorf("failed to generate private key: %v", err)
 					return

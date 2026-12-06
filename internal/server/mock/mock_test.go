@@ -39,7 +39,7 @@ func setupServer(t testing.TB, opts ...Option) (*Server, error) {
 func setupClient(t testing.TB) (*ssh.ClientConfig, ssh.PublicKey, error) {
 	t.Helper()
 
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -129,6 +129,18 @@ func TestMockSSHServer(t *testing.T) {
 	})
 
 	t.Run("duplicate_host_key_types", func(t *testing.T) {
+		ecdsaKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+		if err != nil {
+			t.Errorf("failed to generate ECDSA host key: %v", err)
+			return
+		}
+
+		ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaKey)
+		if err != nil {
+			t.Errorf("failed to create ECDSA signer: %v", err)
+			return
+		}
+
 		_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Errorf("failed to generate Ed25519 host key: %v", err)
@@ -141,25 +153,13 @@ func TestMockSSHServer(t *testing.T) {
 			return
 		}
 
-		ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Errorf("failed to generate ECDSA host key: %v", err)
-			return
-		}
-
-		ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaKey)
-		if err != nil {
-			t.Errorf("failed to create ECDSA signer: %v", err)
-			return
-		}
-
 		tests := []struct {
 			name string
 			opts []Option
 		}{
-			{name: "default_primary", opts: []Option{WithAdditionalHostKey(ed25519Signer)}},
-			{name: "explicit_primary", opts: []Option{WithAdditionalHostKey(ecdsaSigner), WithSigner(ecdsaSigner)}},
-			{name: "two_additional", opts: []Option{WithAdditionalHostKey(ecdsaSigner), WithAdditionalHostKey(ecdsaSigner)}},
+			{name: "default_primary", opts: []Option{WithAdditionalHostKey(ecdsaSigner)}},
+			{name: "explicit_primary", opts: []Option{WithAdditionalHostKey(ed25519Signer), WithSigner(ed25519Signer)}},
+			{name: "two_additional", opts: []Option{WithAdditionalHostKey(ed25519Signer), WithAdditionalHostKey(ed25519Signer)}},
 		}
 
 		for _, tt := range tests {
