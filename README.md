@@ -110,9 +110,9 @@ Download from the [releases page](https://github.com/hectorm/cardea/releases). B
 -key-strategy string
       key strategy for bastion host/backend authentication: file, tpm (env CARDEA_KEY_STRATEGY) (default "file")
 -private-key-file string
-      path to the host private key (env CARDEA_PRIVATE_KEY_FILE) (default "/etc/cardea/private_key")
+      comma-separated paths to the host private keys (env CARDEA_PRIVATE_KEY_FILE) (default "/etc/cardea/private_key_ecdsa,/etc/cardea/private_key_mldsa44_ed25519")
 -private-key-passphrase string
-      passphrase for the private key (env CARDEA_PRIVATE_KEY_PASSPHRASE)
+      passphrase for the private keys (env CARDEA_PRIVATE_KEY_PASSPHRASE)
 -private-key-passphrase-file string
       path to the file containing the private key passphrase (env CARDEA_PRIVATE_KEY_PASSPHRASE_FILE)
 -tpm-device string
@@ -124,9 +124,9 @@ Download from the [releases page](https://github.com/hectorm/cardea/releases). B
 -tpm-parent-auth-file string
       path to the file containing the parent key authorization (env CARDEA_TPM_PARENT_AUTH_FILE)
 -tpm-key-file string
-      path to the key blob (env CARDEA_TPM_KEY_FILE) (default "/etc/cardea/tpm_key.blob")
+      comma-separated paths to the key blobs (env CARDEA_TPM_KEY_FILE) (default "/etc/cardea/tpm_key_ecdsa.blob")
 -tpm-key-auth string
-      authorization value for the key (env CARDEA_TPM_KEY_AUTH)
+      authorization value for the keys (env CARDEA_TPM_KEY_AUTH)
 -tpm-key-auth-file string
       path to the file containing the key authorization (env CARDEA_TPM_KEY_AUTH_FILE)
 -authorized-keys-file string

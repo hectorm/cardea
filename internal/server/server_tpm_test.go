@@ -108,14 +108,7 @@ func TestBastionSSHServerTPM(t *testing.T) {
 			})
 
 			t.Run("blob_signer_operations", func(t *testing.T) {
-				corruptedPath := filepath.Join(t.TempDir(), "corrupted.blob")
-				_ = os.WriteFile(corruptedPath, []byte("CTK\x00\x00\x01corrupted"), 0o600)
-				if _, err := tpm.NewBlobSigner("simulator", corruptedPath, &tpm.KeyOptions{Opener: opener}); err == nil {
-					t.Error("expected NewBlobSigner with corrupted blob to fail")
-				}
-
 				openerCalled := false
-				blobPath := filepath.Join(t.TempDir(), "test.blob")
 				keyOpts := &tpm.KeyOptions{
 					KeyAuth: []byte("test-auth"),
 					Opener: func(path string) (transport.TPMCloser, error) {
@@ -123,16 +116,30 @@ func TestBastionSSHServerTPM(t *testing.T) {
 						return opener(path)
 					},
 				}
-				signer, err := tpm.NewBlobSigner("simulator", blobPath, keyOpts)
+				device, err := tpm.OpenDevice("simulator", keyOpts)
+				if err != nil {
+					t.Errorf("failed to open device: %v", err)
+					return
+				}
+				defer func() { _ = device.Close() }()
+				if !openerCalled {
+					t.Error("expected custom opener to be called")
+					return
+				}
+
+				corruptedPath := filepath.Join(t.TempDir(), "corrupted.blob")
+				_ = os.WriteFile(corruptedPath, []byte("CTK\x00\x00\x01corrupted"), 0o600)
+				if _, err := device.NewBlobSigner(corruptedPath); err == nil {
+					t.Error("expected NewBlobSigner with corrupted blob to fail")
+				}
+
+				blobPath := filepath.Join(t.TempDir(), "test.blob")
+				signer, err := device.NewBlobSigner(blobPath)
 				if err != nil {
 					t.Errorf("failed to create blob signer: %v", err)
 					return
 				}
 				defer func() { _ = signer.Close() }()
-				if !openerCalled {
-					t.Error("expected custom opener to be called")
-					return
-				}
 
 				sig, err := signer.Sign(nil, []byte("test data"))
 				if err != nil {
@@ -162,8 +169,15 @@ func TestBastionSSHServerTPM(t *testing.T) {
 					return
 				}
 
+				_ = device.Close()
 				keyOpts.Opener = simulatorOpener(tpm2.TPMCCTestParms, tpm2.TPMRCFailure)
-				reloaded, err := tpm.NewBlobSigner("simulator", blobPath, keyOpts)
+				reloadedDevice, err := tpm.OpenDevice("simulator", keyOpts)
+				if err != nil {
+					t.Errorf("failed to reopen device: %v", err)
+					return
+				}
+				defer func() { _ = reloadedDevice.Close() }()
+				reloaded, err := reloadedDevice.NewBlobSigner(blobPath)
 				if err != nil {
 					t.Errorf("failed to reload blob signer from existing blob: %v", err)
 					return
@@ -198,10 +212,13 @@ func TestBastionSSHServerTPM(t *testing.T) {
 						keyOpts := &tpm.KeyOptions{
 							Opener: simulatorOpener(tt.failCommand, tt.responseCode),
 						}
-						signer, err := tpm.NewBlobSigner("simulator", blobPath, keyOpts)
-						if signer != nil {
-							defer func() { _ = signer.Close() }()
+						device, err := tpm.OpenDevice("simulator", keyOpts)
+						if err != nil {
+							t.Errorf("failed to open device: %v", err)
+							return
 						}
+						defer func() { _ = device.Close() }()
+						signer, err := device.NewBlobSigner(blobPath)
 						if tt.wantKeyType == "" {
 							if !errors.Is(err, tt.responseCode) {
 								t.Errorf("expected %v, got %v", tt.responseCode, err)
@@ -235,7 +252,7 @@ func TestBastionSSHServerTPM(t *testing.T) {
 				}
 				defer func() { _ = provider.Close() }()
 
-				publicKey := provider.PublicKey()
+				publicKey := provider.Signers()[0].PublicKey()
 				if publicKey == nil || publicKey.Type() != ssh.KeyAlgoECDSA384 {
 					t.Errorf("unexpected public key: %v", publicKey)
 					return
@@ -293,6 +310,48 @@ func TestBastionSSHServerTPM(t *testing.T) {
 					t.Errorf("unexpected output: got %q, want %q", string(output), expectedOutput)
 					return
 				}
+			})
+
+			t.Run("existing_with_previous_name", func(t *testing.T) {
+				blobPath := filepath.Join(t.TempDir(), "tpm_key.blob")
+				keyOpts := &tpm.KeyOptions{Opener: simulatorOpener(tpm2.TPMCCTestParms, tpm2.TPMRCCurve)}
+				provider, err := credential.NewTPMKeyProvider("simulator", blobPath, keyOpts)
+				if err != nil {
+					t.Errorf("failed to create key provider: %v", err)
+					return
+				}
+				expectedKey := marshalAuthorizedKey(provider.Signers()[0].PublicKey())
+				_ = provider.Close()
+
+				keyOpts.Opener = opener
+
+				t.Run("not_listed", func(t *testing.T) {
+					provider, err := credential.NewTPMKeyProvider("simulator", filepath.Join(filepath.Dir(blobPath), "tpm_key_ecdsa.blob"), keyOpts)
+					if err != nil {
+						t.Errorf("failed to create key provider with existing key blob: %v", err)
+						return
+					}
+					defer func() { _ = provider.Close() }()
+
+					if got, want := marshalAuthorizedKey(provider.Signers()[0].PublicKey()), expectedKey; got != want {
+						t.Errorf("unexpected host key: got %q, want %q", got, want)
+						return
+					}
+				})
+
+				t.Run("listed", func(t *testing.T) {
+					provider, err := credential.NewTPMKeyProvider("simulator", blobPath+","+filepath.Join(filepath.Dir(blobPath), "tpm_key_ecdsa.blob"), keyOpts)
+					if err != nil {
+						t.Errorf("failed to create key provider with existing key blob: %v", err)
+						return
+					}
+					defer func() { _ = provider.Close() }()
+
+					if got, want := provider.Signers()[1].PublicKey().Type(), ssh.KeyAlgoECDSA384; got != want {
+						t.Errorf("unexpected host key type: got %q, want %q", got, want)
+						return
+					}
+				})
 			})
 		})
 	})

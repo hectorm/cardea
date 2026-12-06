@@ -51,10 +51,17 @@ func setupBastionServer(t testing.TB, authorizedKeysContent, knownHostsContent s
 		}
 	}
 
+	// A comma in t.TempDir would split the private key path
+	privateKeyDir, err := os.MkdirTemp(os.TempDir(), "ct-")
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(privateKeyDir) })
+
 	cfg := &config.Config{
 		Listen:                   "127.0.0.1:0",
 		KeyStrategy:              "file",
-		PrivateKeyFile:           filepath.Join(t.TempDir(), "private_key"),
+		PrivateKeyFile:           filepath.Join(privateKeyDir, "private_key_ecdsa") + "," + filepath.Join(privateKeyDir, "private_key_mldsa44_ed25519"),
 		PrivateKeyPassphrase:     "",
 		PrivateKeyPassphraseFile: "",
 		AuthorizedKeysFile:       authorizedKeysFile,
@@ -2816,7 +2823,7 @@ func TestBastionSSHServer(t *testing.T) {
 			}
 
 			t.Run("bastion_key_is_pinned", func(t *testing.T) {
-				privateKeyPath := filepath.Join(t.TempDir(), "private_key")
+				privateKeyPath := filepath.Join(t.TempDir(), "private_key_ed25519")
 				provider, err := credential.NewFileKeyProvider(privateKeyPath, "")
 				if err != nil {
 					t.Errorf("failed to create file key provider: %v", err)
@@ -2825,7 +2832,7 @@ func TestBastionSSHServer(t *testing.T) {
 
 				hosts := []string{mockAddr.String()}
 				backendKey := generateHostSigner(t, ssh.KeyAlgoECDSA384).PublicKey()
-				pins := knownhosts.Line(hosts, provider.PublicKey()) + "\n" + knownhosts.Line(hosts, backendKey)
+				pins := knownhosts.Line(hosts, provider.Signers()[0].PublicKey()) + "\n" + knownhosts.Line(hosts, backendKey)
 				bastionSrv, err := setupBastionServer(t, "", pins, WithCredentialProvider(provider))
 				if err != nil {
 					t.Errorf("failed to setup bastion server: %v", err)
@@ -2838,7 +2845,7 @@ func TestBastionSSHServer(t *testing.T) {
 					return
 				}
 
-				for _, key := range []ssh.PublicKey{provider.PublicKey(), backendKey} {
+				for _, key := range []ssh.PublicKey{provider.Signers()[0].PublicKey(), backendKey} {
 					if !slices.Contains(offered, key.Type()) {
 						t.Errorf("missing pinned host key algorithm %q in %v", key.Type(), offered)
 					}
@@ -3269,6 +3276,155 @@ func TestBastionSSHServer(t *testing.T) {
 					}
 				})
 			})
+
+			t.Run("existing_with_previous_name", func(t *testing.T) {
+				publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+				if err != nil {
+					t.Errorf("failed to generate private key: %v", err)
+					return
+				}
+
+				pemBlock, err := ssh.MarshalPrivateKey(privateKey, "")
+				if err != nil {
+					t.Errorf("failed to marshal private key: %v", err)
+					return
+				}
+
+				privateKeyPath := filepath.Join(t.TempDir(), "private_key")
+				if err := os.WriteFile(privateKeyPath, pem.EncodeToMemory(pemBlock), 0600); err != nil {
+					t.Errorf("failed to write private key to file: %v", err)
+					return
+				}
+
+				expectedKey, err := ssh.NewPublicKey(publicKey)
+				if err != nil {
+					t.Errorf("failed to create public key: %v", err)
+					return
+				}
+
+				t.Run("not_listed", func(t *testing.T) {
+					bastionSrv, err := setupBastionServer(t, "", "", func(srv *Server) error {
+						srv.config.PrivateKeyFile = privateKeyPath + "_ecdsa"
+						srv.config.PrivateKeyPassphrase = ""
+						srv.config.PrivateKeyPassphraseFile = ""
+						return nil
+					})
+					if err != nil {
+						t.Errorf("failed to setup bastion server with existing private key: %v", err)
+						return
+					}
+
+					if got, want := marshalAuthorizedKey(bastionSrv.signers[0].PublicKey()), marshalAuthorizedKey(expectedKey); got != want {
+						t.Errorf("unexpected host key: got %q, want %q", got, want)
+						return
+					}
+				})
+
+				t.Run("listed", func(t *testing.T) {
+					bastionSrv, err := setupBastionServer(t, "", "", func(srv *Server) error {
+						srv.config.PrivateKeyFile = privateKeyPath + "," + privateKeyPath + "_ecdsa"
+						srv.config.PrivateKeyPassphrase = ""
+						srv.config.PrivateKeyPassphraseFile = ""
+						return nil
+					})
+					if err != nil {
+						t.Errorf("failed to setup bastion server with existing private key: %v", err)
+						return
+					}
+
+					if got, want := bastionSrv.signers[1].PublicKey().Type(), ssh.KeyAlgoECDSA384; got != want {
+						t.Errorf("unexpected host key type: got %q, want %q", got, want)
+						return
+					}
+				})
+			})
+		})
+	})
+
+	t.Run("host_keys", func(t *testing.T) {
+		cli, cliPublicKey, err := setupClient(t)
+		if err != nil {
+			t.Errorf("failed to setup client: %v", err)
+			return
+		}
+		cli.User = fmt.Sprintf("alice@%s", mockAddr)
+		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
+
+		privateKeyPath := filepath.Join(t.TempDir(), "private_key")
+		bastionSrv, err := setupBastionServer(t,
+			fmt.Sprintf(`permitconnect="alice@%s" %s`, mockAddr, cliAuthorizedKeyStr),
+			fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
+			func(srv *Server) error {
+				srv.config.PrivateKeyFile = privateKeyPath + "_ecdsa," + privateKeyPath + "_ed25519," + privateKeyPath + "_2," + privateKeyPath + "_rsa," + privateKeyPath + "_mldsa44_ed25519"
+				srv.config.UnknownHostsPolicy = "tofu"
+				return nil
+			},
+		)
+		if err != nil {
+			t.Errorf("failed to setup bastion server: %v", err)
+			return
+		}
+
+		var hostKeys []ssh.PublicKey
+		for _, signer := range bastionSrv.signers {
+			hostKeys = append(hostKeys, signer.PublicKey())
+		}
+
+		t.Run("key_exchange", func(t *testing.T) {
+			// Only the first key of each type is used
+			tests := []struct {
+				name  string
+				algo  string
+				index int
+			}{
+				{name: "composite", algo: ssh.KeyAlgoMLDSA44Ed25519, index: 4},
+				{name: "ecdsa", algo: ssh.KeyAlgoECDSA384, index: 0},
+				{name: "ed25519", algo: ssh.KeyAlgoED25519, index: 1},
+				{name: "rsa", algo: ssh.KeyAlgoRSASHA512, index: 3},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					if !slices.Contains(ssh.SupportedAlgorithms().HostKeys, tt.algo) {
+						t.Skipf("%s is unavailable in this build", tt.algo)
+					}
+
+					cli := *cli
+					cli.HostKeyAlgorithms = []string{tt.algo}
+					cli.HostKeyCallback = ssh.FixedHostKey(hostKeys[tt.index])
+
+					if _, err := connectToServer(t, &cli, bastionSrv); err != nil {
+						t.Errorf("failed to connect to server: %v", err)
+						return
+					}
+				})
+			}
+		})
+
+		t.Run("backend_login", func(t *testing.T) {
+			loginKeyStr := marshalAuthorizedKey(hostKeys[3])
+			mockSrv, err := setupMockServer(t, mock.WithPublicKeyCallback(func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+				if marshalAuthorizedKey(key) == loginKeyStr {
+					return &ssh.Permissions{}, nil
+				}
+				return nil, fmt.Errorf("unauthorized key")
+			}))
+			if err != nil {
+				t.Errorf("failed to setup mock server: %v", err)
+				return
+			}
+			target, err := authkeys.ParsePermitConnect("alice@" + mockSrv.Address().String())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+
+			conn, err := bastionSrv.newBackendConnection(target)
+			if err != nil {
+				t.Errorf("failed to connect to backend: %v", err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
 		})
 	})
 

@@ -1,7 +1,10 @@
 package credential
 
 import (
-	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -11,30 +14,52 @@ import (
 var _ Provider = (*TPMKeyProvider)(nil)
 
 type TPMKeyProvider struct {
-	signer tpm.Signer
+	device  *tpm.Device
+	signers []ssh.Signer
 }
 
-func NewTPMKeyProvider(devicePath, blobPath string, opts *tpm.KeyOptions) (*TPMKeyProvider, error) {
-	signer, err := tpm.NewBlobSigner(devicePath, blobPath, opts)
+// Key blobs of previous versions
+var previousKeyBlobs = map[string][]string{
+	"tpm_key_ecdsa.blob": {"tpm_key.blob"},
+}
+
+func NewTPMKeyProvider(devicePath, keyPaths string, opts *tpm.KeyOptions) (*TPMKeyProvider, error) {
+	var paths []string
+	for keyPath := range strings.SplitSeq(keyPaths, ",") {
+		paths = append(paths, filepath.Clean(strings.TrimSpace(keyPath)))
+	}
+
+	device, err := tpm.OpenDevice(devicePath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	return &TPMKeyProvider{signer: signer}, nil
+	var signers []ssh.Signer
+	for _, keyPath := range paths {
+		if !exists(keyPath) {
+			for _, name := range previousKeyBlobs[filepath.Base(keyPath)] {
+				if oldPath := filepath.Join(filepath.Dir(keyPath), name); exists(oldPath) && !slices.Contains(paths, oldPath) {
+					keyPath = oldPath
+					break
+				}
+			}
+		}
+
+		signer, err := device.NewBlobSigner(keyPath)
+		if err != nil {
+			_ = device.Close()
+			return nil, fmt.Errorf("%s: %w", keyPath, err)
+		}
+		signers = append(signers, signer)
+	}
+
+	return &TPMKeyProvider{device: device, signers: signers}, nil
 }
 
-func (p *TPMKeyProvider) GetAuthMethod(ctx context.Context, user, host, port string) (ssh.AuthMethod, error) {
-	return ssh.PublicKeys(p.signer), nil
-}
-
-func (p *TPMKeyProvider) Signer() ssh.Signer {
-	return p.signer
-}
-
-func (p *TPMKeyProvider) PublicKey() ssh.PublicKey {
-	return p.signer.PublicKey()
+func (p *TPMKeyProvider) Signers() []ssh.Signer {
+	return p.signers
 }
 
 func (p *TPMKeyProvider) Close() error {
-	return p.signer.Close()
+	return p.device.Close()
 }

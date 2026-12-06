@@ -23,24 +23,25 @@ import (
 
 var _ Signer = (*BlobSigner)(nil)
 
-type BlobSigner struct {
-	tpm          transport.TPMCloser
-	key          tpm2.NamedHandle
-	keyAuth      []byte
-	srkHandle    tpm2.TPMHandle
-	srkPub       tpm2.TPMTPublic
-	srkTransient bool
-	sshPubKey    ssh.PublicKey
-	mu           sync.Mutex
-	closed       bool
+type Device struct {
+	tpm     transport.TPMCloser
+	srk     srkContext
+	keyAuth []byte
+	signers []*BlobSigner
+	mu      sync.Mutex
+	closed  bool
 }
 
-func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err error) {
+type BlobSigner struct {
+	device    *Device
+	key       tpm2.NamedHandle
+	sshPubKey ssh.PublicKey
+	closed    bool
+}
+
+func OpenDevice(devicePath string, opts *KeyOptions) (*Device, error) {
 	if devicePath == "" {
 		return nil, fmt.Errorf("tpm device path is required")
-	}
-	if blobPath == "" {
-		return nil, fmt.Errorf("tpm blob path is required")
 	}
 	if opts == nil {
 		opts = &KeyOptions{}
@@ -70,33 +71,36 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 	}
 	slog.Debug("tpm device opened", "device", devicePath)
 
-	var signer *BlobSigner
-	var srk srkContext
+	srk, err := getOrCreateSRK(t, opts)
+	if err != nil {
+		_ = t.Close()
+		return nil, fmt.Errorf("prepare srk: %w", err)
+	}
+
+	return &Device{
+		tpm:     t,
+		srk:     srk,
+		keyAuth: bytes.Clone(opts.KeyAuth),
+	}, nil
+}
+
+func (d *Device) NewBlobSigner(blobPath string) (_ Signer, err error) {
+	if blobPath == "" {
+		return nil, fmt.Errorf("tpm blob path is required")
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	var key tpm2.NamedHandle
 	var pubKey *ecdsa.PublicKey
 	var newBlob *KeyBlob
 
 	defer func() {
-		if err == nil {
-			return
+		if err != nil && key.Handle != 0 {
+			flushContext(d.tpm, key.Handle)
 		}
-		if signer != nil {
-			_ = signer.Close()
-			return
-		}
-		if key.Handle != 0 {
-			flushContext(t, key.Handle)
-		}
-		if srk.transient {
-			flushContext(t, srk.handle.Handle)
-		}
-		_ = t.Close()
 	}()
-
-	srk, err = getOrCreateSRK(t, opts)
-	if err != nil {
-		return nil, fmt.Errorf("prepare srk: %w", err)
-	}
 
 	blobBytes, readErr := disk.ReadFile(blobPath)
 	switch {
@@ -106,13 +110,13 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 			return nil, fmt.Errorf("parse blob: %w", err)
 		}
 
-		key, pubKey, err = loadKeyBlob(t, srk.handle, blob)
+		key, pubKey, err = loadKeyBlob(d.tpm, d.srk.handle, blob)
 		if err != nil {
 			return nil, fmt.Errorf("load blob: %w", err)
 		}
 		slog.Debug("tpm key loaded", "blob", blobPath)
 	case os.IsNotExist(readErr):
-		newBlob, key, pubKey, err = createKeyBlob(t, srk.handle, opts)
+		newBlob, key, pubKey, err = createKeyBlob(d.tpm, d.srk.handle, d.keyAuth)
 		if err != nil {
 			return nil, fmt.Errorf("create blob: %w", err)
 		}
@@ -125,18 +129,14 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 		return nil, fmt.Errorf("ssh public key: %w", err)
 	}
 
-	signer = &BlobSigner{
-		tpm:          t,
-		key:          key,
-		keyAuth:      bytes.Clone(opts.KeyAuth),
-		srkHandle:    srk.handle.Handle,
-		srkPub:       srk.pub,
-		srkTransient: srk.transient,
-		sshPubKey:    sshPub,
+	signer := &BlobSigner{
+		device:    d,
+		key:       key,
+		sshPubKey: sshPub,
 	}
 
 	probe := []byte("cardea tpm key self-test")
-	sig, err := signer.Sign(nil, probe)
+	sig, err := signer.sign(probe)
 	if err != nil {
 		return nil, fmt.Errorf("key self-test: %w", err)
 	}
@@ -155,7 +155,31 @@ func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (_ Signer, err
 		slog.Debug("tpm key created", "blob", blobPath, "curve", pubKey.Params().Name)
 	}
 
+	d.signers = append(d.signers, signer)
+
 	return signer, nil
+}
+
+func (d *Device) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.closed {
+		return nil
+	}
+	d.closed = true
+
+	for _, signer := range d.signers {
+		signer.close()
+	}
+
+	if d.srk.transient {
+		flushContext(d.tpm, d.srk.handle.Handle)
+	}
+
+	clear(d.keyAuth)
+
+	return d.tpm.Close()
 }
 
 func (s *BlobSigner) PublicKey() ssh.PublicKey {
@@ -163,9 +187,13 @@ func (s *BlobSigner) PublicKey() ssh.PublicKey {
 }
 
 func (s *BlobSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.device.mu.Lock()
+	defer s.device.mu.Unlock()
 
+	return s.sign(data)
+}
+
+func (s *BlobSigner) sign(data []byte) (*ssh.Signature, error) {
 	if s.closed {
 		return nil, fmt.Errorf("signer closed")
 	}
@@ -186,7 +214,7 @@ func (s *BlobSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
 	keyHandle := tpm2.AuthHandle{
 		Handle: s.key.Handle,
 		Name:   s.key.Name,
-		Auth:   keyAuthSession(s.srkHandle, s.srkPub, s.keyAuth),
+		Auth:   keyAuthSession(s.device.srk.handle.Handle, s.device.srk.pub, s.device.keyAuth),
 	}
 	signCmd := tpm2.Sign{
 		KeyHandle: keyHandle,
@@ -204,7 +232,7 @@ func (s *BlobSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
 		},
 	}
 
-	resp, err := signCmd.Execute(s.tpm)
+	resp, err := signCmd.Execute(s.device.tpm)
 	if err != nil {
 		return nil, fmt.Errorf("sign: %w", err)
 	}
@@ -225,25 +253,19 @@ func (s *BlobSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
 }
 
 func (s *BlobSigner) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.device.mu.Lock()
+	defer s.device.mu.Unlock()
 
+	s.close()
+
+	return nil
+}
+
+func (s *BlobSigner) close() {
 	if s.closed {
-		return nil
+		return
 	}
 	s.closed = true
 
-	if s.key.Handle != 0 {
-		flushContext(s.tpm, s.key.Handle)
-		s.key = tpm2.NamedHandle{}
-	}
-
-	if s.srkTransient && s.srkHandle != 0 {
-		flushContext(s.tpm, s.srkHandle)
-		s.srkHandle = 0
-	}
-
-	clear(s.keyAuth)
-
-	return s.tpm.Close()
+	flushContext(s.device.tpm, s.key.Handle)
 }

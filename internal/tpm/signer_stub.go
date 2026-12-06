@@ -4,6 +4,16 @@ package tpm
 
 import "fmt"
 
-func NewBlobSigner(devicePath, blobPath string, opts *KeyOptions) (Signer, error) {
+type Device struct{}
+
+func OpenDevice(devicePath string, opts *KeyOptions) (*Device, error) {
 	return nil, fmt.Errorf("tpm is not supported on this platform")
+}
+
+func (d *Device) NewBlobSigner(blobPath string) (Signer, error) {
+	return nil, fmt.Errorf("tpm is not supported on this platform")
+}
+
+func (d *Device) Close() error {
+	return nil
 }

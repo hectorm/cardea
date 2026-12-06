@@ -57,7 +57,7 @@ type Server struct {
 	sshServerConfig      *ssh.ServerConfig
 	sshClientConfig      *ssh.ClientConfig
 	credentialProvider   credential.Provider
-	signer               ssh.Signer
+	signers              []ssh.Signer
 	authKeysDB           authKeysDB
 	authKeysMu           sync.RWMutex
 	hostKeysDB           *hostKeysDB
@@ -180,7 +180,7 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 		default:
 			return nil, fmt.Errorf("invalid key-strategy %q", srv.config.KeyStrategy)
 		}
-		srv.signer = srv.credentialProvider.Signer()
+		srv.signers = srv.credentialProvider.Signers()
 	}
 
 	if srv.authKeysDB == nil {
@@ -231,7 +231,10 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 		BannerCallback:            srv.bannerCallback,
 		MaxAuthTries:              6,
 	}
-	srv.sshServerConfig.AddHostKey(srv.signer)
+	// The first key of each type wins
+	for _, signer := range slices.Backward(srv.signers) {
+		srv.sshServerConfig.AddHostKey(signer)
+	}
 
 	clientAlgos := ssh.SupportedAlgorithms()
 	srv.sshClientConfig = &ssh.ClientConfig{
@@ -251,7 +254,7 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 func WithCredentialProvider(provider credential.Provider) Option {
 	return func(srv *Server) error {
 		srv.credentialProvider = provider
-		srv.signer = provider.Signer()
+		srv.signers = provider.Signers()
 		return nil
 	}
 }
@@ -288,9 +291,13 @@ func (srv *Server) Start() error {
 	slog.Info("SSH server listening",
 		"node_id", srv.config.NodeID,
 		"address", srv.Address(),
-		"fingerprint", ssh.FingerprintSHA256(srv.signer.PublicKey()),
-		"public_key", srv.marshalAuthorizedKey(srv.signer.PublicKey()),
 	)
+	for _, signer := range srv.signers {
+		slog.Info("host key",
+			"fingerprint", ssh.FingerprintSHA256(signer.PublicKey()),
+			"public_key", srv.marshalAuthorizedKey(signer.PublicKey()),
+		)
+	}
 
 	srv.fileWatcher()
 	srv.diskCleanupWorker()
@@ -376,10 +383,6 @@ func (srv *Server) Address() *net.TCPAddr {
 		}
 	}
 	return &net.TCPAddr{}
-}
-
-func (srv *Server) Signer() ssh.Signer {
-	return srv.signer
 }
 
 func (srv *Server) Config() config.Config {
@@ -1342,11 +1345,6 @@ func (srv *Server) newBackendConnection(permitconnect authkeys.PermitConnect) (*
 	user, host, port := permitconnect.User, permitconnect.Host, permitconnect.Port
 	addr := net.JoinHostPort(host, port)
 
-	authMethod, err := srv.credentialProvider.GetAuthMethod(srv.ctx, user, host, port)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get auth method: %w", err)
-	}
-
 	dialer := &net.Dialer{Timeout: sshConnTimeout}
 	tcpConn, err := dialer.Dial("tcp", addr)
 	if err != nil {
@@ -1374,7 +1372,7 @@ func (srv *Server) newBackendConnection(permitconnect authkeys.PermitConnect) (*
 
 	sshClientConfig := *srv.sshClientConfig
 	sshClientConfig.User = user
-	sshClientConfig.Auth = []ssh.AuthMethod{authMethod}
+	sshClientConfig.Auth = []ssh.AuthMethod{ssh.PublicKeys(srv.signers...)}
 
 	// Populate the client's host key algorithms from known_hosts if available
 	if algos, err := srv.hostKeyAlgorithms(addr); err == nil {

@@ -153,11 +153,7 @@ func readChunk(r io.Reader) ([]byte, error) {
 	return chunk, nil
 }
 
-func createKeyBlob(t transport.TPM, srk tpm2.AuthHandle, opts *KeyOptions) (*KeyBlob, tpm2.NamedHandle, *ecdsa.PublicKey, error) {
-	if opts == nil {
-		opts = &KeyOptions{}
-	}
-
+func createKeyBlob(t transport.TPM, srk tpm2.AuthHandle, keyAuth []byte) (*KeyBlob, tpm2.NamedHandle, *ecdsa.PublicKey, error) {
 	template, err := selectECDSATemplate(t)
 	if err != nil {
 		return nil, tpm2.NamedHandle{}, nil, err
@@ -167,7 +163,7 @@ func createKeyBlob(t transport.TPM, srk tpm2.AuthHandle, opts *KeyOptions) (*Key
 		ParentHandle: srk,
 		InSensitive: tpm2.TPM2BSensitiveCreate{
 			Sensitive: &tpm2.TPMSSensitiveCreate{
-				UserAuth: tpm2.TPM2BAuth{Buffer: opts.KeyAuth},
+				UserAuth: tpm2.TPM2BAuth{Buffer: keyAuth},
 			},
 		},
 		InPublic: tpm2.New2B(template),

@@ -86,15 +86,15 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.PrivateKeyFile,
 		"private-key-file",
-		env.StringEnv(filepath.Join(ConfDir, "private_key"), "CARDEA_PRIVATE_KEY_FILE"),
-		"path to the host private key (env CARDEA_PRIVATE_KEY_FILE)",
+		env.StringEnv(filepath.Join(ConfDir, "private_key_ecdsa")+","+filepath.Join(ConfDir, "private_key_mldsa44_ed25519"), "CARDEA_PRIVATE_KEY_FILE"),
+		"comma-separated paths to the host private keys (env CARDEA_PRIVATE_KEY_FILE)",
 	)
 
 	flag.StringVar(
 		&config.PrivateKeyPassphrase,
 		"private-key-passphrase",
 		env.StringEnv("", "CARDEA_PRIVATE_KEY_PASSPHRASE"),
-		"passphrase for the private key (env CARDEA_PRIVATE_KEY_PASSPHRASE)",
+		"passphrase for the private keys (env CARDEA_PRIVATE_KEY_PASSPHRASE)",
 	)
 
 	flag.StringVar(
@@ -140,15 +140,15 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.TPMKeyFile,
 		"tpm-key-file",
-		env.StringEnv(filepath.Join(ConfDir, "tpm_key.blob"), "CARDEA_TPM_KEY_FILE"),
-		"path to the key blob (env CARDEA_TPM_KEY_FILE)",
+		env.StringEnv(filepath.Join(ConfDir, "tpm_key_ecdsa.blob"), "CARDEA_TPM_KEY_FILE"),
+		"comma-separated paths to the key blobs (env CARDEA_TPM_KEY_FILE)",
 	)
 
 	flag.StringVar(
 		&config.TPMKeyAuth,
 		"tpm-key-auth",
 		env.StringEnv("", "CARDEA_TPM_KEY_AUTH"),
-		"authorization value for the key (env CARDEA_TPM_KEY_AUTH)",
+		"authorization value for the keys (env CARDEA_TPM_KEY_AUTH)",
 	)
 
 	flag.StringVar(
