@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"compress/gzip"
 	"crypto"
 	"crypto/ecdsa"
@@ -160,6 +161,14 @@ func setupClient(t testing.TB) (*ssh.ClientConfig, ssh.PublicKey, error) {
 
 func marshalAuthorizedKey(key ssh.PublicKey) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+}
+
+func marshalHostKeys(keys ...ssh.PublicKey) []byte {
+	var payload []byte
+	for _, key := range keys {
+		payload = append(payload, ssh.Marshal(struct{ Key []byte }{key.Marshal()})...)
+	}
+	return payload
 }
 
 func generateHostSigner(t testing.TB, algo string) ssh.Signer {
@@ -3398,6 +3407,122 @@ func TestBastionSSHServer(t *testing.T) {
 						return
 					}
 				})
+			}
+		})
+
+		t.Run("announcement", func(t *testing.T) {
+			tcpConn, err := net.Dial("tcp", bastionSrv.Address().String())
+			if err != nil {
+				t.Errorf("failed to connect to server: %v", err)
+				return
+			}
+			defer func() { _ = tcpConn.Close() }()
+
+			conn, _, requests, err := ssh.NewClientConn(tcpConn, bastionSrv.Address().String(), cli)
+			if err != nil {
+				t.Errorf("failed to connect to server: %v", err)
+				return
+			}
+
+			select {
+			case req := <-requests:
+				if req.Type != "hostkeys-00@openssh.com" || !bytes.Equal(req.Payload, marshalHostKeys(hostKeys...)) {
+					t.Errorf("unexpected request %q with payload %q", req.Type, req.Payload)
+					return
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("host keys were not announced within timeout")
+				return
+			}
+
+			unknownKey := generateHostSigner(t, ssh.KeyAlgoECDSA384).PublicKey()
+			if ok, _, _ := conn.SendRequest("hostkeys-prove-00@openssh.com", true, marshalHostKeys(unknownKey)); ok {
+				t.Error("expected proof of unknown key to fail, but it succeeded")
+				return
+			}
+
+			ok, reply, err := conn.SendRequest("hostkeys-prove-00@openssh.com", true, marshalHostKeys(hostKeys...))
+			if err != nil || !ok {
+				t.Errorf("failed to get proofs of host keys: ok=%t, err=%v", ok, err)
+				return
+			}
+
+			for _, hostKey := range hostKeys {
+				var proof struct {
+					Signature []byte
+					Rest      []byte `ssh:"rest"`
+				}
+				if err := ssh.Unmarshal(reply, &proof); err != nil {
+					t.Errorf("failed to parse proof of %s host key: %v", hostKey.Type(), err)
+					return
+				}
+				reply = proof.Rest
+
+				sig := new(ssh.Signature)
+				if err := ssh.Unmarshal(proof.Signature, sig); err != nil {
+					t.Errorf("failed to parse proof of %s host key: %v", hostKey.Type(), err)
+					return
+				}
+
+				data := ssh.Marshal(struct {
+					Request   string
+					SessionID []byte
+					Key       []byte
+				}{"hostkeys-prove-00@openssh.com", conn.SessionID(), hostKey.Marshal()})
+				if err := hostKey.Verify(data, sig); err != nil {
+					t.Errorf("failed to verify proof of %s host key: %v", hostKey.Type(), err)
+					return
+				}
+
+				if hostKey.Type() == ssh.KeyAlgoRSA && sig.Format != ssh.KeyAlgoRSASHA512 {
+					t.Errorf("signature algorithm of RSA host key: got %q, want %q", sig.Format, ssh.KeyAlgoRSASHA512)
+					return
+				}
+			}
+
+			if ok, _, _ := conn.SendRequest("hostkeys-prove-00@openssh.com", true, marshalHostKeys(hostKeys...)); ok {
+				t.Error("expected second proof of host keys to fail, but it succeeded")
+				return
+			}
+		})
+
+		t.Run("announcement_single_key", func(t *testing.T) {
+			bastionSrv, err := setupBastionServer(t,
+				fmt.Sprintf(`permitconnect="alice@%s" %s`, mockAddr, cliAuthorizedKeyStr),
+				fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
+				func(srv *Server) error {
+					srv.config.PrivateKeyFile = privateKeyPath + "_ecdsa"
+					return nil
+				},
+			)
+			if err != nil {
+				t.Errorf("failed to setup bastion server: %v", err)
+				return
+			}
+
+			tcpConn, err := net.Dial("tcp", bastionSrv.Address().String())
+			if err != nil {
+				t.Errorf("failed to connect to server: %v", err)
+				return
+			}
+			defer func() { _ = tcpConn.Close() }()
+
+			conn, _, requests, err := ssh.NewClientConn(tcpConn, bastionSrv.Address().String(), cli)
+			if err != nil {
+				t.Errorf("failed to connect to server: %v", err)
+				return
+			}
+
+			if _, _, err := conn.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+				t.Errorf("failed to send request: %v", err)
+				return
+			}
+
+			select {
+			case req := <-requests:
+				t.Errorf("unexpected request %q", req.Type)
+				return
+			default:
 			}
 		})
 

@@ -486,10 +486,23 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 	var sessionCount, forwardCount atomic.Int64
 	var sessionSeqCount atomic.Uint64
 
+	if err := srv.announceHostKeys(frontendConn); err != nil {
+		slog.Debug("failed to announce host keys", "error", err)
+	}
+
 	// Handle global requests
 	go func() {
+		hostKeyProofs := len(srv.signers)
 		for req := range requests {
 			switch req.Type {
+			case hostKeysProveRequest:
+				reply, err := srv.proveHostKeys(frontendConn, req.Payload, &hostKeyProofs)
+				if err != nil {
+					slog.Debug("host keys not proven", "error", err)
+				}
+				if req.WantReply {
+					_ = req.Reply(err == nil, reply)
+				}
 			case "tcpip-forward", "cancel-tcpip-forward":
 				if err := srv.handleTCPIPForward(backendConn, authConn.pubKeyOpts, req); err != nil {
 					slog.Error("tcpip-forward error", "error", err)
