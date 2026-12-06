@@ -381,6 +381,21 @@ func waitForSessionEnd(timeout time.Duration, t testing.TB, session *ssh.Session
 	}
 }
 
+func waitForKnownHosts(timeout time.Duration, t testing.TB, srv *Server, expected string) error {
+	t.Helper()
+
+	return waitFor(timeout, func() error {
+		content, err := os.ReadFile(filepath.Clean(srv.Config().KnownHostsFile))
+		if err != nil {
+			return err
+		}
+		if string(content) != expected {
+			return fmt.Errorf("expected known_hosts to be %q, got: %q", expected, string(content))
+		}
+		return nil
+	})
+}
+
 func executeShellCommand(t testing.TB, stdin io.WriteCloser, stdout io.Reader, command string) (string, error) {
 	t.Helper()
 
@@ -3058,6 +3073,238 @@ func TestBastionSSHServer(t *testing.T) {
 				t.Error("expected setup with unsupported host key to fail, but it succeeded")
 				return
 			}
+		})
+
+		t.Run("announced_host_keys", func(t *testing.T) {
+			ecdsaHost := generateHostSigner(t, ssh.KeyAlgoECDSA384)
+			ed25519Host := generateHostSigner(t, ssh.KeyAlgoED25519)
+			rsaHost := generateHostSigner(t, ssh.KeyAlgoRSA)
+			ecdsaKey := ecdsaHost.PublicKey()
+			ed25519Key := ed25519Host.PublicKey()
+
+			t.Run("unknown_policy", func(t *testing.T) {
+				announcement := marshalHostKeys(ecdsaKey, ed25519Key, rsaHost.PublicKey())
+				replies := make(chan []bool, 1)
+				mockSrv, err := setupMockServer(t,
+					mock.WithSigner(ecdsaHost),
+					mock.WithAdditionalHostKey(ed25519Host),
+					mock.WithAdditionalHostKey(rsaHost),
+					mock.WithConnectionCallback(func(conn ssh.Conn) {
+						first, _, _ := conn.SendRequest("hostkeys-00@openssh.com", true, announcement)
+						second, _, _ := conn.SendRequest("hostkeys-00@openssh.com", true, announcement)
+						replies <- []bool{first, second}
+					}),
+				)
+				if err != nil {
+					t.Errorf("failed to setup mock server: %v", err)
+					return
+				}
+				addr := mockSrv.Address().String()
+				target, err := authkeys.ParsePermitConnect("alice@" + addr)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+
+				pin := knownhosts.Line([]string{addr}, ecdsaKey) + "\n"
+				added := knownhosts.Line([]string{addr}, ed25519Key) + "\n"
+
+				tests := []struct {
+					name       string
+					policy     string
+					knownHosts string
+					ok         bool
+					expected   string
+				}{
+					{name: "strict_known_host", policy: "strict", knownHosts: pin, ok: false},
+					{name: "tofu_known_host", policy: "tofu", knownHosts: pin, ok: true, expected: added},
+					{name: "tofu_known_host_without_newline", policy: "tofu", knownHosts: strings.TrimSuffix(pin, "\n"), ok: true, expected: "\n" + added},
+					{name: "tofu_unknown_host", policy: "tofu", knownHosts: "", ok: true, expected: pin + added},
+				}
+
+				for _, tt := range tests {
+					t.Run(tt.name, func(t *testing.T) {
+						bastionSrv, err := setupBastionServer(t, "", tt.knownHosts, func(srv *Server) error {
+							srv.config.UnknownHostsPolicy = tt.policy
+							return nil
+						})
+						if err != nil {
+							t.Errorf("failed to setup bastion server: %v", err)
+							return
+						}
+
+						conn, err := bastionSrv.newBackendConnection(target)
+						if err != nil {
+							t.Errorf("failed to connect to backend: %v", err)
+							return
+						}
+						defer func() { _ = conn.Close() }()
+
+						// The second announcement is never accepted
+						select {
+						case got := <-replies:
+							if expected := []bool{tt.ok, false}; !slices.Equal(got, expected) {
+								t.Errorf("unexpected replies to the announcements: got %v, want %v", got, expected)
+								return
+							}
+						case <-time.After(5 * time.Second):
+							t.Error("announcements were not answered within timeout")
+							return
+						}
+
+						if err := waitForKnownHosts(30*time.Second, t, bastionSrv, tt.knownHosts+tt.expected); err != nil {
+							t.Error(err)
+							return
+						}
+					})
+				}
+			})
+
+			t.Run("announcement", func(t *testing.T) {
+				mockSrv, err := setupMockServer(t, mock.WithSigner(ecdsaHost), mock.WithAdditionalHostKey(ed25519Host))
+				if err != nil {
+					t.Errorf("failed to setup mock server: %v", err)
+					return
+				}
+				addr := mockSrv.Address().String()
+				target, err := authkeys.ParsePermitConnect("alice@" + addr)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+
+				ca := generateHostSigner(t, ssh.KeyAlgoECDSA384)
+				certKey := signHostCertificate(t, ed25519Host, ca).PublicKey()
+				malformedKey := ssh.Marshal(struct{ Key []byte }{[]byte("malformed")})
+				hostKeys := marshalHostKeys(ecdsaKey, ed25519Key)
+				pin := knownhosts.Line([]string{addr}, ecdsaKey) + "\n"
+				added := knownhosts.Line([]string{addr}, ed25519Key) + "\n"
+				threeNames := knownhosts.Line([]string{addr, "192.0.2.1", "backend.example"}, ecdsaKey) + "\n"
+				wildcard := knownhosts.Line([]string{fmt.Sprintf("[*]:%d", mockSrv.Address().Port)}, ecdsaKey) + "\n"
+				certAuthority := "@cert-authority " + knownhosts.Line([]string{addr}, ca.PublicKey()) + "\n"
+				revoked := "@revoked " + knownhosts.Line([]string{addr}, ed25519Key) + "\n"
+				maxKeys := pin
+				for range 15 {
+					maxKeys += knownhosts.Line([]string{addr}, generateHostSigner(t, ssh.KeyAlgoECDSA384).PublicKey()) + "\n"
+				}
+
+				tests := []struct {
+					name         string
+					knownHosts   string
+					announcement []byte
+					ok           bool
+					expected     string
+				}{
+					{name: "skipped_keys", knownHosts: pin, announcement: slices.Concat(malformedKey, marshalHostKeys(certKey, ecdsaKey, ed25519Key)), ok: true, expected: added},
+					{name: "known_keys", knownHosts: pin + added, announcement: hostKeys, ok: true},
+					{name: "three_names_line", knownHosts: threeNames, announcement: hostKeys, ok: true},
+					{name: "wildcard_line", knownHosts: wildcard, announcement: hostKeys, ok: true},
+					{name: "ca_line", knownHosts: pin + certAuthority, announcement: hostKeys, ok: true},
+					{name: "revoked_key", knownHosts: pin + revoked, announcement: hostKeys, ok: false},
+					{name: "repeated_key", knownHosts: pin, announcement: marshalHostKeys(ecdsaKey, ed25519Key, ed25519Key), ok: false},
+					{name: "too_many_keys", knownHosts: maxKeys, announcement: hostKeys, ok: false},
+				}
+
+				for _, tt := range tests {
+					t.Run(tt.name, func(t *testing.T) {
+						bastionSrv, err := setupBastionServer(t, "", tt.knownHosts, func(srv *Server) error {
+							srv.config.UnknownHostsPolicy = "tofu"
+							return nil
+						})
+						if err != nil {
+							t.Errorf("failed to setup bastion server: %v", err)
+							return
+						}
+
+						conn, err := bastionSrv.newBackendConnection(target)
+						if err != nil {
+							t.Errorf("failed to connect to backend: %v", err)
+							return
+						}
+						defer func() { _ = conn.Close() }()
+
+						err = bastionSrv.learnHostKeys(conn, addr, tt.announcement)
+						if tt.ok {
+							if err != nil {
+								t.Errorf("expected learning host keys to succeed, but it failed: %v", err)
+								return
+							}
+						} else {
+							if err == nil {
+								t.Error("expected learning host keys to fail, but it succeeded")
+								return
+							}
+						}
+
+						if err := waitForKnownHosts(2*time.Second, t, bastionSrv, tt.knownHosts+tt.expected); err != nil {
+							t.Error(err)
+							return
+						}
+					})
+				}
+			})
+
+			t.Run("proofs", func(t *testing.T) {
+				sig, err := ed25519Host.Sign(rand.Reader, []byte("another session"))
+				if err != nil {
+					t.Errorf("failed to sign proof: %v", err)
+					return
+				}
+
+				tests := []struct {
+					name   string
+					proofs []byte
+				}{
+					{name: "missing_proof", proofs: nil},
+					{name: "invalid_proof", proofs: ssh.Marshal(struct{ Signature []byte }{ssh.Marshal(sig)})},
+				}
+
+				for _, tt := range tests {
+					t.Run(tt.name, func(t *testing.T) {
+						mockSrv, err := setupMockServer(t,
+							mock.WithSigner(ecdsaHost),
+							mock.WithGlobalRequestCallback(func(conn ssh.Conn, req *ssh.Request) bool {
+								if req.Type != "hostkeys-prove-00@openssh.com" {
+									return false
+								}
+								_ = req.Reply(true, tt.proofs)
+								return true
+							}),
+						)
+						if err != nil {
+							t.Errorf("failed to setup mock server: %v", err)
+							return
+						}
+						addr := mockSrv.Address().String()
+						target, err := authkeys.ParsePermitConnect("alice@" + addr)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+
+						bastionSrv, err := setupBastionServer(t, "", knownhosts.Line([]string{addr}, ecdsaKey), func(srv *Server) error {
+							srv.config.UnknownHostsPolicy = "tofu"
+							return nil
+						})
+						if err != nil {
+							t.Errorf("failed to setup bastion server: %v", err)
+							return
+						}
+
+						conn, err := bastionSrv.newBackendConnection(target)
+						if err != nil {
+							t.Errorf("failed to connect to backend: %v", err)
+							return
+						}
+						defer func() { _ = conn.Close() }()
+
+						if err := bastionSrv.learnHostKeys(conn, addr, marshalHostKeys(ecdsaKey, ed25519Key)); err == nil {
+							t.Error("expected learning host keys to fail, but it succeeded")
+							return
+						}
+					})
+				}
+			})
 		})
 	})
 

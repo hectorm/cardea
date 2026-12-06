@@ -6,14 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 type hostKeysDB struct {
-	cb      ssh.HostKeyCallback
-	caLines map[int]struct{}
+	cb           ssh.HostKeyCallback
+	caLines      map[int]struct{}
+	complexLines map[int]struct{}
 }
 
 func (srv *Server) newHostKeysDB(path string) (*hostKeysDB, error) {
@@ -37,23 +39,26 @@ func (srv *Server) newHostKeysDB(path string) (*hostKeysDB, error) {
 	defer func() { _ = f.Close() }()
 
 	caLines := make(map[int]struct{})
+	complexLines := make(map[int]struct{})
 	sc := bufio.NewScanner(f)
 	for lineNum := 1; sc.Scan(); lineNum++ {
 		// Reject key types that knownhosts would silently skip
-		marker, _, _, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
+		marker, hosts, _, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
 		if errors.Is(err, errors.ErrUnsupported) {
 			return nil, fmt.Errorf("%s: line %d: %w", path, lineNum, err)
 		}
 
 		if marker == "cert-authority" {
 			caLines[lineNum] = struct{}{}
+		} else if len(hosts) > 2 || strings.ContainsAny(strings.Join(hosts, ","), "*?") {
+			complexLines[lineNum] = struct{}{}
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
 
-	return &hostKeysDB{cb: cb, caLines: caLines}, nil
+	return &hostKeysDB{cb: cb, caLines: caLines, complexLines: complexLines}, nil
 }
 
 type hostKeyProbe struct{}

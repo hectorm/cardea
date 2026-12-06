@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -1407,6 +1408,11 @@ func (srv *Server) newBackendConnection(permitconnect authkeys.PermitConnect) (*
 		return nil, err
 	}
 
+	// Learn the host keys announced by the backend
+	if srv.config.UnknownHostsPolicy == "tofu" {
+		reqs = srv.interceptHostKeys(sshConn, reqs, addr)
+	}
+
 	return ssh.NewClient(sshConn, chans, reqs), nil
 }
 
@@ -1638,22 +1644,9 @@ func (srv *Server) hostKeyCallback(host string, remote net.Addr, key ssh.PublicK
 		// Host is unknown
 		switch srv.config.UnknownHostsPolicy {
 		case "tofu":
-			f, err := os.OpenFile(srv.config.KnownHostsFile, os.O_APPEND|os.O_WRONLY, 0600)
-			if err != nil {
+			if err := srv.addKnownHost(host, remote, key); err != nil {
 				return err
 			}
-			defer func() { _ = f.Close() }()
-
-			if _, err = f.Write([]byte(knownhosts.Line([]string{host}, key) + "\n")); err != nil {
-				return err
-			}
-
-			slog.Warn("added new host key to known hosts",
-				"host", host,
-				"remote_addr", remote,
-				"fingerprint", ssh.FingerprintSHA256(key),
-				"public_key", srv.marshalAuthorizedKey(key),
-			)
 		case "strict":
 			fallthrough
 		default:
@@ -1661,6 +1654,51 @@ func (srv *Server) hostKeyCallback(host string, remote net.Addr, key ssh.PublicK
 			return khErr
 		}
 	}
+
+	return nil
+}
+
+func (srv *Server) addKnownHost(host string, remote net.Addr, key ssh.PublicKey) error {
+	srv.hostKeysMu.Lock()
+	defer srv.hostKeysMu.Unlock()
+
+	f, err := os.OpenFile(srv.config.KnownHostsFile, os.O_APPEND|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	line := knownhosts.Line([]string{host}, key)
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if string(sc.Bytes()) == line {
+			return nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+
+	last := []byte{'\n'}
+	if _, err := f.Seek(-1, io.SeekEnd); err == nil {
+		if _, err := f.Read(last); err != nil {
+			return err
+		}
+	}
+	line += "\n"
+	if last[0] != '\n' {
+		line = "\n" + line
+	}
+	if _, err = f.Write([]byte(line)); err != nil {
+		return err
+	}
+
+	slog.Warn("added new host key to known hosts",
+		"host", host,
+		"remote_addr", remote,
+		"fingerprint", ssh.FingerprintSHA256(key),
+		"public_key", srv.marshalAuthorizedKey(key),
+	)
 
 	return nil
 }

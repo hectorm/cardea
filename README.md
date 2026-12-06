@@ -324,7 +324,7 @@ Cardea uses the standard OpenSSH known hosts format to verify backend server hos
 The `--unknown-hosts-policy` option controls how Cardea handles connections to backend servers whose host key is not present in the known hosts file.
 
 - **`strict` (default):** reject connections to unknown hosts. The connection fails if the backend server's host key is not in the known hosts file or does not match.
-- **`tofu` (trust on first use):** automatically add unknown host keys to the known hosts file on first connection. Subsequent connections are verified against the stored key. When a new host is trusted, a warning is logged with the fingerprint and public key.
+- **`tofu` (trust on first use):** automatically add unknown host keys to the known hosts file on first connection. Subsequent connections are verified against the stored key. When a new host is trusted, a warning is logged with the fingerprint and public key. Host keys that a trusted host announces later are added too.
 
 > [!NOTE]
 > TOFU is convenient but vulnerable to man-in-the-middle attacks on first connection. Use `strict` mode in production environments where backend host keys can be pre-populated.

@@ -1,6 +1,7 @@
 package mock
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -21,17 +22,19 @@ import (
 )
 
 type Server struct {
-	sshServerConfig   *ssh.ServerConfig
-	signer            ssh.Signer
-	hostKeys          []ssh.Signer
-	publicKeyCallback func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error)
-	listener          net.Listener
-	connMap           sync.Map
-	unixListeners     sync.Map
-	ctx               context.Context
-	cancel            context.CancelFunc
-	done              chan struct{}
-	wg                sync.WaitGroup
+	sshServerConfig       *ssh.ServerConfig
+	signer                ssh.Signer
+	hostKeys              []ssh.Signer
+	publicKeyCallback     func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error)
+	connectionCallback    func(conn ssh.Conn)
+	globalRequestCallback func(conn ssh.Conn, req *ssh.Request) bool
+	listener              net.Listener
+	connMap               sync.Map
+	unixListeners         sync.Map
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	done                  chan struct{}
+	wg                    sync.WaitGroup
 }
 
 type Option func(*Server) error
@@ -92,6 +95,20 @@ func WithSigner(signer ssh.Signer) Option {
 func WithAdditionalHostKey(signer ssh.Signer) Option {
 	return func(srv *Server) error {
 		return srv.addHostKey(signer)
+	}
+}
+
+func WithConnectionCallback(callback func(conn ssh.Conn)) Option {
+	return func(srv *Server) error {
+		srv.connectionCallback = callback
+		return nil
+	}
+}
+
+func WithGlobalRequestCallback(callback func(conn ssh.Conn, req *ssh.Request) bool) Option {
+	return func(srv *Server) error {
+		srv.globalRequestCallback = callback
+		return nil
 	}
 }
 
@@ -233,6 +250,9 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 	defer func() { _ = sshConn.Close() }()
 
 	go srv.handleGlobalRequests(requests, sshConn)
+	if srv.connectionCallback != nil {
+		go srv.connectionCallback(sshConn)
+	}
 
 	for newChannel := range channels {
 		switch newChannel.ChannelType() {
@@ -265,6 +285,9 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 
 func (srv *Server) handleGlobalRequests(requests <-chan *ssh.Request, sshConn *ssh.ServerConn) {
 	for req := range requests {
+		if srv.globalRequestCallback != nil && srv.globalRequestCallback(sshConn, req) {
+			continue
+		}
 		switch req.Type {
 		case "tcpip-forward":
 			srv.handleTCPIPForward(req, sshConn)
@@ -274,6 +297,8 @@ func (srv *Server) handleGlobalRequests(requests <-chan *ssh.Request, sshConn *s
 			srv.handleStreamLocalForward(req, sshConn)
 		case "cancel-streamlocal-forward@openssh.com":
 			srv.handleCancelStreamLocalForward(req)
+		case "hostkeys-prove-00@openssh.com":
+			srv.handleHostKeysProve(req, sshConn)
 		default:
 			if req.WantReply {
 				_ = req.Reply(false, nil)
@@ -479,6 +504,50 @@ func (srv *Server) handleTCPIPForward(req *ssh.Request, sshConn *ssh.ServerConn)
 func (srv *Server) handleCancelTCPIPForward(req *ssh.Request) {
 	if req.WantReply {
 		_ = req.Reply(true, nil)
+	}
+}
+
+func (srv *Server) handleHostKeysProve(req *ssh.Request, sshConn *ssh.ServerConn) {
+	var proofs []byte
+	for rest := req.Payload; len(rest) > 0; {
+		var payload struct {
+			Key  []byte
+			Rest []byte `ssh:"rest"`
+		}
+		if err := ssh.Unmarshal(rest, &payload); err != nil {
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+			return
+		}
+		rest = payload.Rest
+
+		i := slices.IndexFunc(srv.hostKeys, func(hostKey ssh.Signer) bool {
+			return bytes.Equal(hostKey.PublicKey().Marshal(), payload.Key)
+		})
+		if i == -1 {
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+			return
+		}
+
+		sig, err := srv.hostKeys[i].Sign(rand.Reader, ssh.Marshal(struct {
+			Request   string
+			SessionID []byte
+			Key       []byte
+		}{req.Type, sshConn.SessionID(), payload.Key}))
+		if err != nil {
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+			return
+		}
+		proofs = append(proofs, ssh.Marshal(struct{ Signature []byte }{ssh.Marshal(sig)})...)
+	}
+
+	if req.WantReply {
+		_ = req.Reply(true, proofs)
 	}
 }
 
