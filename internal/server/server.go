@@ -226,6 +226,7 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 		}),
 		Ciphers:                   serverAlgos.Ciphers,
 		MACs:                      serverAlgos.MACs,
+		PublicKeyAuthAlgorithms:   serverAlgos.PublicKeyAuths,
 		ServerVersion:             "SSH-2.0-Cardea",
 		PublicKeyCallback:         srv.publicKeyCallback,
 		VerifiedPublicKeyCallback: srv.verifiedPublicKeyCallback,
