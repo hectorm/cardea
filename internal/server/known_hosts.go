@@ -7,11 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/hectorm/cardea/pkg/hostkeys"
 )
 
 type hostKeysDB struct {
@@ -44,18 +45,17 @@ func (srv *Server) newHostKeysDB(path string) (*hostKeysDB, error) {
 	complexLines := make(map[int]struct{})
 	sc := bufio.NewScanner(f)
 	for lineNum := 1; sc.Scan(); lineNum++ {
-		// Reject lines that knownhosts would silently skip
-		marker, hosts, _, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
-		if err == nil && !slices.Contains([]string{"", "cert-authority", "revoked"}, marker) {
-			err = fmt.Errorf("unknown marker @%s", marker)
+		knownHost, err := hostkeys.ParseLine(sc.Bytes())
+		if errors.Is(err, io.EOF) {
+			continue
 		}
-		if err != nil && !errors.Is(err, io.EOF) {
+		if err != nil {
 			return nil, fmt.Errorf("%s: line %d: %w", path, lineNum, err)
 		}
 
-		if marker == "cert-authority" {
+		if knownHost.Marker == "cert-authority" {
 			caLines[lineNum] = struct{}{}
-		} else if len(hosts) > 2 || strings.ContainsAny(strings.Join(hosts, ","), "*?") {
+		} else if len(knownHost.Hosts) > 2 || strings.ContainsAny(strings.Join(knownHost.Hosts, ","), "*?") {
 			complexLines[lineNum] = struct{}{}
 		}
 	}

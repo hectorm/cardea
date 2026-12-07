@@ -8,6 +8,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/hectorm/cardea/pkg/authkeys"
+	"github.com/hectorm/cardea/pkg/hostkeys"
 )
 
 func validateAuthorizedKeysFile(cfg *Config) error {
@@ -33,6 +34,22 @@ func validateAuthorizedKeysFile(cfg *Config) error {
 }
 
 func validateKnownHostsFile(cfg *Config) error {
-	_, err := knownhosts.New(cfg.KnownHostsFile)
-	return err
+	if _, err := knownhosts.New(cfg.KnownHostsFile); err != nil {
+		return err
+	}
+	content, err := os.ReadFile(cfg.KnownHostsFile)
+	if err != nil {
+		return err
+	}
+	_, warnings, err := hostkeys.ParseFile(content)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		slog.Warn("known_hosts file parse", "line", w.Line, "reason", w.Message)
+	}
+	if n := len(warnings); n > 0 {
+		return fmt.Errorf("%d problem(s)", n)
+	}
+	return nil
 }

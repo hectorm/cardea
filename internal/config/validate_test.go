@@ -51,7 +51,7 @@ func TestValidate(t *testing.T) {
 	})
 
 	t.Run("known_hosts_invalid", func(t *testing.T) {
-		cfg := &Config{KnownHostsFile: writeTemp(t, "[10.0.1.1]:22 ecdsa-sha2-nistp384 invalid\n")}
+		cfg := &Config{KnownHostsFile: writeTemp(t, "[10.0.1.1]:22 "+key+"\n[10.0.1.2]:22 ecdsa-sha2-nistp384 invalid\n")}
 		if err := validateKnownHostsFile(cfg); err == nil {
 			t.Error("expected error for invalid known_hosts, got nil")
 		}
