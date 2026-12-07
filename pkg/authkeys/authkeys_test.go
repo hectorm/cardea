@@ -38,7 +38,7 @@ func TestAuthkeys(t *testing.T) {
 			tests := []struct {
 				name    string
 				content string
-				want    map[string][]*AuthorizedKeyOptions
+				want    map[string][]AuthorizedKey
 			}{
 				{
 					name: "macro_key_expansion",
@@ -46,8 +46,8 @@ func TestAuthkeys(t *testing.T) {
 					#define ALICE_KEY %s
 					permitconnect="*@macro-key.example.com:22" ALICE_KEY
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "macro-key.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "macro-key.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -56,8 +56,8 @@ func TestAuthkeys(t *testing.T) {
 					#define PERMITCONNECT_GROUP *@10.0.1.0/24:22,*@macro-value.example.com:22
 					permitconnect="PERMITCONNECT_GROUP" %s
 					`, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						bobKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "10.0.1.0/24", Port: "22"}, {User: "*", Host: "macro-value.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "10.0.1.0/24", Port: "22"}, {User: "*", Host: "macro-value.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -70,8 +70,8 @@ func TestAuthkeys(t *testing.T) {
 					*@multiline-macro.example.com:22
 					permitconnect="MULTILINE_SERVERS" %s
 					`, carolKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						carolKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "10.0.0.0/24", Port: "22"}, {User: "*", Host: "multiline-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "10.0.0.0/24", Port: "22"}, {User: "*", Host: "multiline-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -84,8 +84,8 @@ func TestAuthkeys(t *testing.T) {
 					#define COMPOSED_SERVERS MULTILINE_SERVERS,PERMITCONNECT_GROUP
 					permitconnect="COMPOSED_SERVERS" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "10.0.0.0/24", Port: "22"}, {User: "*", Host: "multiline-macro.example.com", Port: "22"}, {User: "*", Host: "10.0.1.0/24", Port: "22"}, {User: "*", Host: "macro-value.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "10.0.0.0/24", Port: "22"}, {User: "*", Host: "multiline-macro.example.com", Port: "22"}, {User: "*", Host: "10.0.1.0/24", Port: "22"}, {User: "*", Host: "macro-value.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -103,8 +103,8 @@ func TestAuthkeys(t *testing.T) {
 					#define NESTED_L8 ALICE_KEY
 					permitconnect="*@nested-macro.example.com:22" NESTED_L0
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "nested-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "nested-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -113,8 +113,8 @@ func TestAuthkeys(t *testing.T) {
 					#define EMPTY_MACRO
 					permitconnect="*@empty-macro.example.com:22" EMPTY_MACRO %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "empty-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "empty-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -123,8 +123,8 @@ func TestAuthkeys(t *testing.T) {
 					#define PADDED_SERVERS   *@padded-macro.example.com:22
 					permitconnect="PADDED_SERVERS" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "padded-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "padded-macro.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -134,8 +134,8 @@ func TestAuthkeys(t *testing.T) {
 					#define REDEFINED_SERVERS *@redef-last.example.com:22
 					permitconnect="REDEFINED_SERVERS" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "redef-last.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "redef-last.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -146,9 +146,9 @@ func TestAuthkeys(t *testing.T) {
 					#define SEQUENTIAL_SERVERS *@seq-second.example.com:22
 					permitconnect="SEQUENTIAL_SERVERS" %s
 					`, aliceKeyAuth, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "seq-first.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						bobKeyMarshal:   {{PermitConnects: []PermitConnect{{User: "*", Host: "seq-second.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "seq-first.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "seq-second.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -158,19 +158,19 @@ func TestAuthkeys(t *testing.T) {
 					#define HOST expanded.example.com
 					permitconnect="*@HOST:22,*@HOSTNAME:22,*@PREHOST:22" ALICE_KEY
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{
 							{User: "*", Host: "expanded.example.com", Port: "22"},
 							{User: "*", Host: "hostname", Port: "22"},
 							{User: "*", Host: "prehost", Port: "22"},
-						}, PermitOpens: defaultPermitOpens}},
+						}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
 					name:    "macro_tab_separator",
 					content: fmt.Sprintf("#define\tTAB_SERVERS *@tab-define.example.com:22\npermitconnect=\"TAB_SERVERS\" %s\n", aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "tab-define.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "tab-define.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -179,8 +179,8 @@ func TestAuthkeys(t *testing.T) {
 					#define _UNDERSCORE_SERVERS *@underscore-prefix.example.com:22
 					permitconnect="_UNDERSCORE_SERVERS" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "underscore-prefix.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "underscore-prefix.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -189,15 +189,15 @@ func TestAuthkeys(t *testing.T) {
 					#define SERVER_GROUP_123 *@alphanumeric-name.example.com:22
 					permitconnect="SERVER_GROUP_123" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "alphanumeric-name.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "alphanumeric-name.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
 					name:    "macro_at_eof_without_newline",
 					content: fmt.Sprintf("#define EOF_SERVERS *@eof-no-newline.example.com:22\npermitconnect=\"EOF_SERVERS\" %s", aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "eof-no-newline.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "eof-no-newline.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -206,8 +206,8 @@ func TestAuthkeys(t *testing.T) {
 					#define HASH_ADJACENT_HOST hash-adjacent.example.com
 					permitconnect="*@HASH_ADJACENT_HOST:22,*@other#host.example.com:22" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "hash-adjacent.example.com", Port: "22"}, {User: "*", Host: "other#host.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "hash-adjacent.example.com", Port: "22"}, {User: "*", Host: "other#host.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -216,8 +216,8 @@ func TestAuthkeys(t *testing.T) {
 					#define SFTP_OPTIONS command="internal-sftp",no-pty
 					permitconnect="*@opts-template.example.com:22",SFTP_OPTIONS %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "opts-template.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "internal-sftp", NoPty: true}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "opts-template.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "internal-sftp", NoPty: true}}},
 					},
 				},
 				{
@@ -228,8 +228,8 @@ func TestAuthkeys(t *testing.T) {
 					#define APP_HOST app.APP_ENV.APP_REGION.example.com
 					permitconnect="*@APP_HOST:22" %s
 					`, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						bobKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "app.prod.us.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "app.prod.us.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -239,8 +239,8 @@ func TestAuthkeys(t *testing.T) {
 					#define TIER_TWO_SERVERS TIER_ONE_SERVERS,*@hierarchy-2.example.com:22
 					permitconnect="TIER_TWO_SERVERS" %s
 					`, carolKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						carolKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "hierarchy-1.example.com", Port: "22"}, {User: "*", Host: "hierarchy-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "hierarchy-1.example.com", Port: "22"}, {User: "*", Host: "hierarchy-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -249,8 +249,8 @@ func TestAuthkeys(t *testing.T) {
 					#define LINE_TEMPLATE permitconnect="*@line-template.example.com:22"
 					LINE_TEMPLATE %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "line-template.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "line-template.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -261,8 +261,8 @@ func TestAuthkeys(t *testing.T) {
 					#define COMPOSED_OPTIONS NO_PTY_OPTION,NO_PORT_FORWARDING_OPTION
 					permitconnect="*@opts-composed.example.com:22",COMPOSED_OPTIONS %s
 					`, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						bobKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "opts-composed.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, NoPortForwarding: true, NoPty: true}},
+					want: map[string][]AuthorizedKey{
+						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "opts-composed.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, NoPortForwarding: true, NoPty: true}}},
 					},
 				},
 				{
@@ -272,8 +272,8 @@ func TestAuthkeys(t *testing.T) {
 					#define ABSTRACT_HOST port-abstract.example.com
 					permitconnect="*@ABSTRACT_HOST:ABSTRACT_PORT" %s
 					`, carolKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						carolKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "port-abstract.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "port-abstract.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -282,8 +282,8 @@ func TestAuthkeys(t *testing.T) {
 					#define ADMIN_USER admin
 					permitconnect="ADMIN_USER@user-pattern.example.com:22" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "admin", Host: "user-pattern.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "admin", Host: "user-pattern.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -292,8 +292,8 @@ func TestAuthkeys(t *testing.T) {
 					#define MULTI_OPTION_HOST multi-option.example.com
 					permitconnect="*@MULTI_OPTION_HOST:22",permitopen="MULTI_OPTION_HOST:80" %s
 					`, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						bobKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "multi-option.example.com", Port: "22"}}, PermitOpens: []PermitTCP{{Host: "multi-option.example.com", Port: "80"}}}},
+					want: map[string][]AuthorizedKey{
+						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "multi-option.example.com", Port: "22"}}, PermitOpens: []PermitTCP{{Host: "multi-option.example.com", Port: "80"}}}}},
 					},
 				},
 				{
@@ -302,8 +302,8 @@ func TestAuthkeys(t *testing.T) {
 					#define {{BRACED_NAME}} expanded.example.com
 					permitconnect="*@{{BRACED_NAME}}:22" %s BRACED_NAME
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "expanded.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "BRACED_NAME"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "expanded.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "BRACED_NAME"}},
 					},
 				},
 				{
@@ -312,8 +312,8 @@ func TestAuthkeys(t *testing.T) {
 					#define BARE_NAME expanded
 					permitconnect="*@{{BARE_NAME}}.example.com:22" %s {{BARE_NAME}}suffix
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "expanded.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "expandedsuffix"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "expanded.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "expandedsuffix"}},
 					},
 				},
 				{
@@ -322,8 +322,8 @@ func TestAuthkeys(t *testing.T) {
 					#define {{NAME}} should-not-expand
 					permitconnect="*@{{NAME}.example.com:22" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "{{name}.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "{{name}.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -333,9 +333,9 @@ func TestAuthkeys(t *testing.T) {
 					#define PIPE_DEFERRED %s
 					permitconnect="*@macro-pipe.example.com:22" PIPE_TEAM
 					`, aliceKeyAuth, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "macro-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						bobKeyMarshal:   {{PermitConnects: []PermitConnect{{User: "*", Host: "macro-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "macro-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "macro-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -346,10 +346,10 @@ func TestAuthkeys(t *testing.T) {
 					#define NESTED_TEAM NESTED_SUBTEAM_A | NESTED_SUBTEAM_B
 					permitconnect="*@nested-team.example.com:22" NESTED_TEAM
 					`, aliceKeyAuth, bobKeyAuth, carolKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "nested-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						bobKeyMarshal:   {{PermitConnects: []PermitConnect{{User: "*", Host: "nested-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						carolKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "nested-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "nested-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "nested-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "nested-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -359,14 +359,14 @@ func TestAuthkeys(t *testing.T) {
 					permitconnect="*@shared-team-1.example.com:22" SHARED_TEAM
 					permitconnect="*@shared-team-2.example.com:22" SHARED_TEAM
 					`, aliceKeyAuth, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
+					want: map[string][]AuthorizedKey{
 						aliceKeyMarshal: {
-							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "alice"},
-							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "alice"},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "alice"},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "alice"},
 						},
 						bobKeyMarshal: {
-							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "bob"},
-							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "bob"},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "bob"},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "bob"},
 						},
 					},
 				},
@@ -376,8 +376,8 @@ func TestAuthkeys(t *testing.T) {
 					#define {{BRACED_NAME}} expanded.example.com
 					permitconnect="*@comment-escape.example.com:22" %s \{{BRACED_NAME}}
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "comment-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "{{BRACED_NAME}}"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "comment-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "{{BRACED_NAME}}"}},
 					},
 				},
 				{
@@ -386,8 +386,8 @@ func TestAuthkeys(t *testing.T) {
 					#define {{BRACED_NAME}} expanded.example.com
 					permitconnect="*@command-escape.example.com:22",command="\{{BRACED_NAME}}" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "command-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "{{BRACED_NAME}}"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "command-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "{{BRACED_NAME}}"}}},
 					},
 				},
 				{
@@ -396,8 +396,8 @@ func TestAuthkeys(t *testing.T) {
 					#define {{BRACED_NAME}} expanded.example.com
 					permitconnect="*@invalid-escape.example.com:22" %s \{{123}}
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "invalid-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "\\{{123}}"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "invalid-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "\\{{123}}"}},
 					},
 				},
 				{
@@ -405,8 +405,8 @@ func TestAuthkeys(t *testing.T) {
 					content: fmt.Sprintf(`
 					permitconnect="*@unterminated-escape.example.com:22" %s \{{NOPE
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "unterminated-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "\\{{NOPE"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "unterminated-escape.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "\\{{NOPE"}},
 					},
 				},
 				{
@@ -417,26 +417,26 @@ func TestAuthkeys(t *testing.T) {
 					\
 					| %s
 					`, aliceKeyAuth, carolKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-continuation.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						carolKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-continuation.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-continuation.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-continuation.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
 					name:    "pipe_empty_segments",
 					content: fmt.Sprintf(`|permitconnect="*@empty-pipes.example.com:22" %s||%s|||%s|`, aliceKeyAuth, bobKeyAuth, carolKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "empty-pipes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						bobKeyMarshal:   {{PermitConnects: []PermitConnect{{User: "*", Host: "empty-pipes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						carolKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "empty-pipes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "empty-pipes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "empty-pipes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "empty-pipes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
 					name:    "pipe_key_comments",
 					content: fmt.Sprintf(`permitconnect="*@pipe-comments.example.com:22" %s alice | %s bob`, aliceKeyAuth, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-comments.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "alice"}},
-						bobKeyMarshal:   {{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-comments.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "bob"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-comments.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "alice"}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-comments.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "bob"}},
 					},
 				},
 				{
@@ -445,8 +445,8 @@ func TestAuthkeys(t *testing.T) {
 					#define INLINE_KEY %s # This is an inline comment
 					permitconnect="*@inline-define-key.example.com:22" INLINE_KEY
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "inline-define-key.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "inline-define-key.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -455,9 +455,9 @@ func TestAuthkeys(t *testing.T) {
 					#define INLINE_TEAM %s | %s # Team with inline comment
 					permitconnect="*@inline-define-team.example.com:22" INLINE_TEAM
 					`, aliceKeyAuth, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "inline-define-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						bobKeyMarshal:   {{PermitConnects: []PermitConnect{{User: "*", Host: "inline-define-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "inline-define-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "inline-define-team.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -468,37 +468,37 @@ func TestAuthkeys(t *testing.T) {
 					*@inline-multiline-2.example.com:22 # Inline comment at end of multi-line
 					permitconnect="INLINE_MULTILINE_SERVERS" %s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "inline-multiline-1.example.com", Port: "22"}, {User: "*", Host: "inline-multiline-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "inline-multiline-1.example.com", Port: "22"}, {User: "*", Host: "inline-multiline-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
 					name:    "inline_comment_on_rule",
 					content: fmt.Sprintf(`permitconnect="*@inline-rule.example.com:22" %s # Rule with inline comment`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "inline-rule.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "inline-rule.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
 					name:    "inline_comment_on_rule_pipe",
 					content: fmt.Sprintf(`permitconnect="*@inline-rule-pipe.example.com:22" %s | %s # Rule with pipe and inline comment`, aliceKeyAuth, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "inline-rule-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
-						bobKeyMarshal:   {{PermitConnects: []PermitConnect{{User: "*", Host: "inline-rule-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "inline-rule-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "inline-rule-pipe.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
 					name:    "hash_in_quoted_value",
 					content: fmt.Sprintf(`permitconnect="#user@hash#host.example.com:22",command="echo # not a comment" %s # a comment`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "#user", Host: "hash#host.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "echo # not a comment"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "#user", Host: "hash#host.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "echo # not a comment"}}},
 					},
 				},
 				{
 					name:    "crlf_comment",
 					content: fmt.Sprintf("# comment\r\npermitconnect=\"*@crlf-comment.example.com:22\" %s\n", aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "crlf-comment.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "crlf-comment.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -508,43 +508,43 @@ func TestAuthkeys(t *testing.T) {
 					# comment
 					%s
 					`, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						bobKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "line-cont-lf.example.com", Port: "22"}}, PermitOpens: []PermitTCP{{Host: "*", Port: "80"}, {Host: "*", Port: "443"}}}},
+					want: map[string][]AuthorizedKey{
+						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "line-cont-lf.example.com", Port: "22"}}, PermitOpens: []PermitTCP{{Host: "*", Port: "80"}, {Host: "*", Port: "443"}}}}},
 					},
 				},
 				{
 					name:    "line_continuation_crlf",
 					content: fmt.Sprintf("permitconnect=\"*@line-cont-crlf.example.com:22\",permitopen=\"*:80,*:443\" \\\r\n%s\n", carolKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						carolKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "line-cont-crlf.example.com", Port: "22"}}, PermitOpens: []PermitTCP{{Host: "*", Port: "80"}, {Host: "*", Port: "443"}}}},
+					want: map[string][]AuthorizedKey{
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "line-cont-crlf.example.com", Port: "22"}}, PermitOpens: []PermitTCP{{Host: "*", Port: "80"}, {Host: "*", Port: "443"}}}}},
 					},
 				},
 				{
 					name:    "pipe_in_quoted_command",
 					content: fmt.Sprintf(`permitconnect="*@pipe-in-command.example.com:22",command="echo hello | grep h" %s`, bobKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						bobKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-in-command.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "echo hello | grep h"}},
+					want: map[string][]AuthorizedKey{
+						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-in-command.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: "echo hello | grep h"}}},
 					},
 				},
 				{
 					name:    "escaped_quotes_in_command",
 					content: fmt.Sprintf(`permitconnect="*@escaped-quotes.example.com:22",command="echo \"hello\"" %s`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "escaped-quotes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: `echo "hello"`}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "escaped-quotes.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: `echo "hello"`}}},
 					},
 				},
 				{
 					name:    "escaped_backslash_in_command",
 					content: fmt.Sprintf(`permitconnect="*@escaped-backslash.example.com:22",command="echo C:\\path\\file" %s`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "escaped-backslash.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: `echo C:\\path\\file`}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "escaped-backslash.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Command: `echo C:\\path\\file`}}},
 					},
 				},
 				{
 					name:    "key_comment",
 					content: fmt.Sprintf(`permitconnect="*@comment.example.com:22" %s alice@laptop`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "comment.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "alice@laptop"}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "comment.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}, Comment: "alice@laptop"}},
 					},
 				},
 				{
@@ -553,8 +553,8 @@ func TestAuthkeys(t *testing.T) {
 					permitconnect="*@unclosed-quote.example.com:22" %s unclosed="value
 					permitconnect="*@after-unclosed.example.com:22" %s
 					`, bobKeyAuth, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{PermitConnects: []PermitConnect{{User: "*", Host: "after-unclosed.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "after-unclosed.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}}},
 					},
 				},
 				{
@@ -577,8 +577,8 @@ func TestAuthkeys(t *testing.T) {
 					no-recording,recording \
 					%s
 					`, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
-						aliceKeyMarshal: {{
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{
 							PermitConnects:      []PermitConnect{{User: "*", Host: "multi-decl-1.example.com", Port: "22"}, {User: "*", Host: "multi-decl-2.example.com", Port: "22"}},
 							PermitOpens:         []PermitTCP{{Host: "*", Port: "80"}, {Host: "*", Port: "443"}},
 							PermitListens:       []PermitTCP{{Host: "localhost", Port: "8080"}, {Host: "localhost", Port: "9090"}},
@@ -593,7 +593,7 @@ func TestAuthkeys(t *testing.T) {
 								return tw
 							}(),
 							Command: "last",
-						}},
+						}}},
 					},
 				},
 				{
@@ -602,10 +602,10 @@ func TestAuthkeys(t *testing.T) {
 					permitconnect="*@multi-entry-1.example.com:22" %s
 					permitconnect="*@multi-entry-2.example.com:22" %s
 					`, aliceKeyAuth, aliceKeyAuth),
-					want: map[string][]*AuthorizedKeyOptions{
+					want: map[string][]AuthorizedKey{
 						aliceKeyMarshal: {
-							{PermitConnects: []PermitConnect{{User: "*", Host: "multi-entry-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens},
-							{PermitConnects: []PermitConnect{{User: "*", Host: "multi-entry-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "multi-entry-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "multi-entry-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens}},
 						},
 					},
 				},

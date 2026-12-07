@@ -25,6 +25,11 @@ var defaultPermitOpens = []PermitTCP{
 	{Host: "::1/128", Port: "1-65535"},
 }
 
+type AuthorizedKey struct {
+	*AuthorizedKeyOptions
+	Comment string `json:"comment"`
+}
+
 type AuthorizedKeyOptions struct {
 	PermitConnects      []PermitConnect        `json:"permit_connects"`
 	PermitOpens         []PermitTCP            `json:"permit_opens"`
@@ -41,7 +46,6 @@ type AuthorizedKeyOptions struct {
 	NoSocketForwarding  bool                   `json:"no_socket_forwarding"`
 	NoPty               bool                   `json:"no_pty"`
 	NoRecording         bool                   `json:"no_recording"`
-	Comment             string                 `json:"comment"`
 }
 
 type PermitConnect struct {
@@ -71,12 +75,12 @@ type Warning struct {
 	Context string
 }
 
-func ParseFile(content []byte) (map[string][]*AuthorizedKeyOptions, []Warning, error) {
+func ParseFile(content []byte) (map[string][]AuthorizedKey, []Warning, error) {
 	if len(content) > MaxInputSize {
 		return nil, nil, fmt.Errorf("authorized_keys content exceeds maximum size of %d bytes", MaxInputSize)
 	}
 
-	authKeysDB := make(map[string][]*AuthorizedKeyOptions)
+	authKeysDB := make(map[string][]AuthorizedKey)
 	var warnings []Warning
 
 	type keyEntry struct {
@@ -86,12 +90,12 @@ func ParseFile(content []byte) (map[string][]*AuthorizedKeyOptions, []Warning, e
 	keyCache := make(map[string]keyEntry)
 
 	preprocess(string(content), func(line preprocessedLine) {
-		baseOpts, publicKey, err := ParseLine(line.segments[0])
+		authKey, publicKey, err := ParseLine(line.segments[0])
 		if err != nil {
 			warnings = append(warnings, Warning{Message: err.Error(), Line: line.line, Context: line.rawContext()})
 			return
 		}
-		keys := []keyEntry{{string(publicKey.Marshal()), baseOpts.Comment}}
+		keys := []keyEntry{{string(publicKey.Marshal()), authKey.Comment}}
 
 		for _, seg := range line.segments[1:] {
 			key, ok := keyCache[string(seg)]
@@ -112,9 +116,7 @@ func ParseFile(content []byte) (map[string][]*AuthorizedKeyOptions, []Warning, e
 		}
 
 		for _, k := range keys {
-			opts := *baseOpts
-			opts.Comment = k.comment
-			authKeysDB[k.marshal] = append(authKeysDB[k.marshal], &opts)
+			authKeysDB[k.marshal] = append(authKeysDB[k.marshal], AuthorizedKey{AuthorizedKeyOptions: authKey.AuthorizedKeyOptions, Comment: k.comment})
 		}
 	}, func(w Warning) {
 		warnings = append(warnings, w)
@@ -123,7 +125,7 @@ func ParseFile(content []byte) (map[string][]*AuthorizedKeyOptions, []Warning, e
 	return authKeysDB, warnings, nil
 }
 
-func ParseLine(line []byte) (*AuthorizedKeyOptions, ssh.PublicKey, error) {
+func ParseLine(line []byte) (*AuthorizedKey, ssh.PublicKey, error) {
 	publicKey, comment, opts, err := ParseKey(line)
 	if err != nil {
 		return nil, nil, err
@@ -135,8 +137,7 @@ func ParseLine(line []byte) (*AuthorizedKeyOptions, ssh.PublicKey, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	authKeyOpts.Comment = comment
-	return authKeyOpts, publicKey, nil
+	return &AuthorizedKey{AuthorizedKeyOptions: authKeyOpts, Comment: comment}, publicKey, nil
 }
 
 func ParseKey(line []byte) (ssh.PublicKey, string, []string, error) {

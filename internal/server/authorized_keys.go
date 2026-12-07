@@ -8,7 +8,7 @@ import (
 	"github.com/hectorm/cardea/pkg/authkeys"
 )
 
-type authKeysDB map[string][]*authkeys.AuthorizedKeyOptions
+type authKeysDB map[string][]authkeys.AuthorizedKey
 
 func (srv *Server) newAuthorizedKeysDB(path string) (authKeysDB, error) {
 	path = filepath.Clean(path)

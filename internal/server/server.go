@@ -92,9 +92,9 @@ const (
 )
 
 type authDecision struct {
-	pubKeyOpts  *authkeys.AuthorizedKeyOptions
-	denyReason  authDenyReason
-	denyComment string
+	pubKeyOpts    *authkeys.AuthorizedKeyOptions
+	pubKeyComment string
+	denyReason    authDenyReason
 }
 
 func (d authDecision) allowed() bool {
@@ -111,7 +111,8 @@ type authRequest struct {
 
 type authConnection struct {
 	authRequest
-	pubKeyOpts *authkeys.AuthorizedKeyOptions
+	pubKeyOpts    *authkeys.AuthorizedKeyOptions
+	pubKeyComment string
 }
 
 type authConnectionKey struct{}
@@ -681,7 +682,7 @@ func (srv *Server) handleSession(
 			SessionID:     authConn.sessionID,
 			SessionSeq:    sessionSeq,
 			Fingerprint:   authConn.pubKeyFingerprint,
-			Comment:       authConn.pubKeyOpts.Comment,
+			Comment:       authConn.pubKeyComment,
 		}
 		defer func() { _ = asciicastRec.Close() }()
 	}
@@ -1470,15 +1471,16 @@ func (srv *Server) publicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey) (
 				"remote_addr", authReq.remoteAddr,
 				"session_id", authReq.sessionID,
 				"fingerprint", authReq.pubKeyFingerprint,
-				"comment", decision.denyComment,
+				"comment", decision.pubKeyComment,
 			)
 		}
 		return nil, fmt.Errorf("public key not authorized")
 	}
 
 	authConn := &authConnection{
-		authRequest: authReq,
-		pubKeyOpts:  decision.pubKeyOpts,
+		authRequest:   authReq,
+		pubKeyOpts:    decision.pubKeyOpts,
+		pubKeyComment: decision.pubKeyComment,
 	}
 
 	return &ssh.Permissions{ExtraData: map[any]any{authConnectionKey{}: authConn}}, nil
@@ -1494,7 +1496,7 @@ func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.Publ
 				"session_id", authConn.sessionID,
 				"fingerprint", authConn.pubKeyFingerprint,
 				"signature_algorithm", signatureAlgorithm,
-				"comment", authConn.pubKeyOpts.Comment,
+				"comment", authConn.pubKeyComment,
 			)
 		}
 	}
@@ -1516,14 +1518,14 @@ func (srv *Server) authorizePublicKey(authReq authRequest) authDecision {
 
 	remoteHost := ""
 	if authReq.remoteAddr != nil && slices.ContainsFunc(authKeyEntries,
-		func(e *authkeys.AuthorizedKeyOptions) bool { return len(e.Froms) > 0 }) {
+		func(e authkeys.AuthorizedKey) bool { return len(e.Froms) > 0 }) {
 		remoteHost, _, _ = net.SplitHostPort(authReq.remoteAddr.String())
 	}
 
 	decision := authDecision{denyReason: authDenyReasonDeniedBackend}
 	now := time.Now()
 	for _, entry := range authKeyEntries {
-		decision.denyComment = entry.Comment
+		decision.pubKeyComment = entry.Comment
 
 		if entry.StartTime != nil && now.Before(*entry.StartTime) {
 			decision.denyReason = authDenyReasonDeniedStartTime
@@ -1573,7 +1575,7 @@ func (srv *Server) authorizePublicKey(authReq authRequest) authDecision {
 			continue
 		}
 
-		return authDecision{pubKeyOpts: entry}
+		return authDecision{pubKeyOpts: entry.AuthorizedKeyOptions, pubKeyComment: entry.Comment}
 	}
 
 	return decision
@@ -1603,7 +1605,7 @@ func (srv *Server) revalidateActiveConnections() {
 				"remote_addr", authConn.remoteAddr,
 				"session_id", authConn.sessionID,
 				"fingerprint", authConn.pubKeyFingerprint,
-				"comment", decision.denyComment,
+				"comment", decision.pubKeyComment,
 			)
 			_ = conn.Close()
 		}
