@@ -19,6 +19,12 @@ const (
 	MaxPermitSocketLength  = 512
 )
 
+var defaultPermitOpens = []PermitTCP{
+	{Host: "localhost", Port: "1-65535"},
+	{Host: "127.0.0.1/8", Port: "1-65535"},
+	{Host: "::1/128", Port: "1-65535"},
+}
+
 type AuthorizedKeyOptions struct {
 	PermitConnects      []PermitConnect        `json:"permit_connects"`
 	PermitOpens         []PermitTCP            `json:"permit_opens"`
@@ -252,11 +258,7 @@ func ParseOptions(opts []string) (*AuthorizedKeyOptions, error) {
 	}
 
 	if len(authKeyOpts.PermitOpens) == 0 {
-		authKeyOpts.PermitOpens = []PermitTCP{
-			{Host: "localhost", Port: "1-65535"},
-			{Host: "127.0.0.1/8", Port: "1-65535"},
-			{Host: "::1/128", Port: "1-65535"},
-		}
+		authKeyOpts.PermitOpens = defaultPermitOpens
 	}
 
 	return authKeyOpts, nil
