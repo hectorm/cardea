@@ -7,9 +7,8 @@ import (
 )
 
 const (
-	MaxLineLength           = 16 * 1024 * 1024 // 16MB
-	MaxMacroExpansionDepth  = 10
-	MaxMacroExpansionTokens = 256 * 1024
+	MaxLineLength          = 16 * 1024 * 1024 // 16MB
+	MaxMacroExpansionDepth = 10
 )
 
 type tokenType uint8
@@ -662,7 +661,7 @@ func (p *preprocessor) expandMacros(tokens []token) ([]token, bool) {
 			if expansion, ok := p.lookupMacro(tok); ok {
 				dst = append(dst, expansion...)
 				changed = true
-				if len(dst) > MaxMacroExpansionTokens {
+				if len(dst) > MaxLineLength {
 					return nil, false
 				}
 				continue
