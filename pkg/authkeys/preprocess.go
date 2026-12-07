@@ -2,6 +2,7 @@ package authkeys
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 )
 
@@ -108,8 +109,11 @@ func (l *lexer) emit(typ tokenType, start, end uint32) {
 }
 
 func (l *lexer) emitError(msg string) {
-	idx := len(l.errors)
-	l.errors = append(l.errors, msg)
+	idx := slices.Index(l.errors, msg)
+	if idx == -1 {
+		idx = len(l.errors)
+		l.errors = append(l.errors, msg)
+	}
 	// #nosec G115 - bounded by maxInputSize
 	l.emitted = token{typ: tokError, start: uint32(idx), line: l.line}
 }
@@ -532,6 +536,11 @@ func (p *preprocessor) processToken() {
 		p.skipWhitespace()
 	default:
 		p.currentLine = append(p.currentLine, p.advance())
+		if len(p.currentLine) > MaxLineLength {
+			p.warn("line exceeds maximum length", int(tok.line), "")
+			p.currentLine = p.currentLine[:0]
+			p.skipToNewline()
+		}
 	}
 }
 
@@ -607,6 +616,11 @@ func (p *preprocessor) handleDefine() {
 		}
 		if tok.typ != tokComment {
 			valueTokens = append(valueTokens, tok)
+		}
+		if len(valueTokens) > MaxLineLength {
+			p.warn("line exceeds maximum length", int(defineTok.line), name)
+			p.skipToNewline()
+			return
 		}
 	}
 
