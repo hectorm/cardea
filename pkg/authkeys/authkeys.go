@@ -79,29 +79,36 @@ func ParseFile(content []byte) (map[string][]*AuthorizedKeyOptions, []Warning, e
 	authKeysDB := make(map[string][]*AuthorizedKeyOptions)
 	var warnings []Warning
 
+	type keyEntry struct {
+		marshal string
+		comment string
+	}
+	keyCache := make(map[string]keyEntry)
+
 	preprocess(string(content), func(line preprocessedLine) {
 		baseOpts, publicKey, err := ParseLine(line.segments[0])
 		if err != nil {
 			warnings = append(warnings, Warning{Message: err.Error(), Line: line.line, Context: line.rawContext()})
 			return
 		}
-		type keyEntry struct {
-			marshal string
-			comment string
-		}
 		keys := []keyEntry{{string(publicKey.Marshal()), baseOpts.Comment}}
 
 		for _, seg := range line.segments[1:] {
-			publicKey, comment, extraOpts, err := ParseKey(seg)
-			if err != nil {
-				warnings = append(warnings, Warning{Message: err.Error(), Line: line.line, Context: line.rawContext()})
-				return
+			key, ok := keyCache[string(seg)]
+			if !ok {
+				publicKey, comment, extraOpts, err := ParseKey(seg)
+				if err != nil {
+					warnings = append(warnings, Warning{Message: err.Error(), Line: line.line, Context: line.rawContext()})
+					return
+				}
+				if len(extraOpts) > 0 {
+					warnings = append(warnings, Warning{Message: "unexpected options", Line: line.line, Context: line.rawContext()})
+					return
+				}
+				key = keyEntry{string(publicKey.Marshal()), comment}
+				keyCache[string(seg)] = key
 			}
-			if len(extraOpts) > 0 {
-				warnings = append(warnings, Warning{Message: "unexpected options", Line: line.line, Context: line.rawContext()})
-				return
-			}
-			keys = append(keys, keyEntry{string(publicKey.Marshal()), comment})
+			keys = append(keys, key)
 		}
 
 		for _, k := range keys {

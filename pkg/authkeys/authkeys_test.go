@@ -353,6 +353,24 @@ func TestAuthkeys(t *testing.T) {
 					},
 				},
 				{
+					name: "macro_team_in_multiple_rules",
+					content: fmt.Sprintf(`
+					#define SHARED_TEAM %s alice | %s bob
+					permitconnect="*@shared-team-1.example.com:22" SHARED_TEAM
+					permitconnect="*@shared-team-2.example.com:22" SHARED_TEAM
+					`, aliceKeyAuth, bobKeyAuth),
+					want: map[string][]*AuthorizedKeyOptions{
+						aliceKeyMarshal: {
+							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "alice"},
+							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "alice"},
+						},
+						bobKeyMarshal: {
+							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "bob"},
+							{PermitConnects: []PermitConnect{{User: "*", Host: "shared-team-2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, Comment: "bob"},
+						},
+					},
+				},
+				{
 					name: "macro_escaped_comment",
 					content: fmt.Sprintf(`
 					#define {{BRACED_NAME}} expanded.example.com
