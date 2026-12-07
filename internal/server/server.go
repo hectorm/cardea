@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -199,6 +200,8 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 		}
 		srv.hostKeysDB = hostKeysDB
 	}
+
+	debug.FreeOSMemory()
 
 	if srv.config.BannerFile != "" {
 		banner, err := srv.loadBanner(srv.config.BannerFile)
@@ -1922,6 +1925,7 @@ func (srv *Server) fileWatcher() {
 								slog.Debug("reloaded banner file", "file", file)
 							}
 						}
+						debug.FreeOSMemory()
 					})
 					t.Stop()
 
