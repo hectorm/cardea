@@ -3075,6 +3075,27 @@ func TestBastionSSHServer(t *testing.T) {
 			}
 		})
 
+		t.Run("invalid_line", func(t *testing.T) {
+			tests := []struct {
+				name string
+				line string
+			}{
+				{name: "truncated_key", line: "@revoked * " + mockAuthorizedKeyStr[:len(mockAuthorizedKeyStr)-4]},
+				{name: "unknown_marker", line: "@revoke * " + mockAuthorizedKeyStr},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					knownHosts := fmt.Sprintf("%s %s\n%s", mockAddr, mockAuthorizedKeyStr, tt.line)
+
+					if _, err := setupBastionServer(t, "", knownHosts); err == nil {
+						t.Error("expected setup with invalid known hosts line to fail, but it succeeded")
+						return
+					}
+				})
+			}
+		})
+
 		t.Run("announced_host_keys", func(t *testing.T) {
 			ecdsaHost := generateHostSigner(t, ssh.KeyAlgoECDSA384)
 			ed25519Host := generateHostSigner(t, ssh.KeyAlgoED25519)

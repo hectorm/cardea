@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -42,9 +44,12 @@ func (srv *Server) newHostKeysDB(path string) (*hostKeysDB, error) {
 	complexLines := make(map[int]struct{})
 	sc := bufio.NewScanner(f)
 	for lineNum := 1; sc.Scan(); lineNum++ {
-		// Reject key types that knownhosts would silently skip
+		// Reject lines that knownhosts would silently skip
 		marker, hosts, _, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
-		if errors.Is(err, errors.ErrUnsupported) {
+		if err == nil && !slices.Contains([]string{"", "cert-authority", "revoked"}, marker) {
+			err = fmt.Errorf("unknown marker @%s", marker)
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%s: line %d: %w", path, lineNum, err)
 		}
 
