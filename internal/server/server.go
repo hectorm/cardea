@@ -1894,6 +1894,10 @@ func (srv *Server) fileWatcher() {
 				if !ok {
 					file := file
 					t = time.AfterFunc(math.MaxInt64, func() {
+						if srv.ctx.Err() != nil {
+							return
+						}
+
 						switch file {
 						case authorizedKeysFile:
 							authKeysDB, err := srv.newAuthorizedKeysDB(file)
