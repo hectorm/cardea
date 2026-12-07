@@ -18,17 +18,7 @@ func UnlockFile(file *os.File) error {
 }
 
 func SyncDir(path string) error {
-	path = filepath.Clean(path)
-	dir := filepath.Dir(path)
-	base := filepath.Base(path)
-
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-
-	d, err := root.OpenFile(base, os.O_RDONLY, 0)
+	d, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return err
 	}
