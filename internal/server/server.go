@@ -119,7 +119,7 @@ type authConnectionKey struct{}
 
 type Option func(*Server) error
 
-func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
+func NewServer(cfg *config.Config, opts ...Option) (_ *Server, err error) {
 	cfgCopy := *cfg
 	srv := &Server{
 		config:  &cfgCopy,
@@ -184,6 +184,11 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 			return nil, fmt.Errorf("invalid key-strategy %q", srv.config.KeyStrategy)
 		}
 		srv.signers = srv.credentialProvider.Signers()
+		defer func() {
+			if err != nil {
+				_ = srv.credentialProvider.Close()
+			}
+		}()
 	}
 
 	if srv.authKeysDB == nil {

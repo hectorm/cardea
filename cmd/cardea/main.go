@@ -23,6 +23,7 @@ func main() {
 	err = srv.Start()
 	if err != nil {
 		slog.Error("failed to start SSH server", "error", err)
+		_ = srv.Stop()
 		os.Exit(1)
 	}
 
@@ -32,6 +33,7 @@ func main() {
 	}, srv.Metrics())
 	if err := healthSrv.Start(); err != nil {
 		slog.Error("failed to start health server", "error", err)
+		_ = srv.Stop()
 		os.Exit(1)
 	}
 
