@@ -93,9 +93,10 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.PrivateKeyPassphrase,
 		"private-key-passphrase",
-		env.StringEnv("", "CARDEA_PRIVATE_KEY_PASSPHRASE"),
+		"",
 		"passphrase for the private keys (env CARDEA_PRIVATE_KEY_PASSPHRASE)",
 	)
+	config.PrivateKeyPassphrase = env.StringEnv(config.PrivateKeyPassphrase, "CARDEA_PRIVATE_KEY_PASSPHRASE")
 
 	flag.StringVar(
 		&config.PrivateKeyPassphraseFile,
@@ -126,9 +127,10 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.TPMParentAuth,
 		"tpm-parent-auth",
-		env.StringEnv("", "CARDEA_TPM_PARENT_AUTH"),
+		"",
 		"authorization value for the parent key (env CARDEA_TPM_PARENT_AUTH)",
 	)
+	config.TPMParentAuth = env.StringEnv(config.TPMParentAuth, "CARDEA_TPM_PARENT_AUTH")
 
 	flag.StringVar(
 		&config.TPMParentAuthFile,
@@ -147,9 +149,10 @@ func NewConfig() *Config {
 	flag.StringVar(
 		&config.TPMKeyAuth,
 		"tpm-key-auth",
-		env.StringEnv("", "CARDEA_TPM_KEY_AUTH"),
+		"",
 		"authorization value for the keys (env CARDEA_TPM_KEY_AUTH)",
 	)
+	config.TPMKeyAuth = env.StringEnv(config.TPMKeyAuth, "CARDEA_TPM_KEY_AUTH")
 
 	flag.StringVar(
 		&config.TPMKeyAuthFile,
