@@ -3,7 +3,6 @@ package server
 import (
 	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -644,12 +643,28 @@ func (srv *Server) handleSession(
 	frontendConn *ssh.ServerConn, backendConn *ssh.Client,
 	authConn *authConnection, newChannel ssh.NewChannel, sessionSeq uint64,
 ) error {
-	backendSession, err := backendConn.NewSession()
+	backendChannel, backendRequests, err := backendConn.OpenChannel("session", nil)
 	if err != nil {
 		_ = newChannel.Reject(ssh.ConnectionFailed, "internal error")
 		return err
 	}
-	defer func() { _ = backendSession.Close() }()
+	defer func() { _ = backendChannel.Close() }()
+
+	exited := make(chan *ssh.Request, 1)
+	go func() {
+		defer close(exited)
+		for req := range backendRequests {
+			if req.Type == "exit-status" || req.Type == "exit-signal" {
+				select {
+				case exited <- req:
+				default:
+				}
+			}
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+		}
+	}()
 
 	frontendChannel, requests, err := newChannel.Accept()
 	if err != nil {
@@ -694,30 +709,17 @@ func (srv *Server) handleSession(
 
 	for _, env := range authConn.pubKeyOpts.Environments {
 		if env.Sign == "" {
-			if err := backendSession.Setenv(env.Name, env.Value); err != nil {
+			if err := srv.sendRequest(backendChannel, "env", ssh.Marshal(struct{ Name, Value string }{env.Name, env.Value})); err != nil {
 				slog.Debug("failed to set environment variable from authorized key", "name", env.Name, "error", err)
 			}
 		}
 	}
 
-	backendStdin, err := backendSession.StdinPipe()
-	if err != nil {
-		return err
-	}
-	backendStdout, err := backendSession.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	backendStderr, err := backendSession.StderrPipe()
-	if err != nil {
-		return err
-	}
-
 	go func() {
-		defer func() { _ = backendStdin.Close() }()
+		defer func() { _ = backendChannel.CloseWrite() }()
 		buf := bufferPool.Get()
 		defer bufferPool.Put(buf)
-		_, _ = io.CopyBuffer(backendStdin, frontendChannel, buf.([]byte))
+		_, _ = io.CopyBuffer(backendChannel, frontendChannel, buf.([]byte))
 	}()
 
 	var wg sync.WaitGroup
@@ -731,7 +733,7 @@ func (srv *Server) handleSession(
 		if asciicastRec != nil {
 			writers = io.MultiWriter(writers, asciicastRec)
 		}
-		_, _ = io.CopyBuffer(writers, backendStdout, buf.([]byte))
+		_, _ = io.CopyBuffer(writers, backendChannel, buf.([]byte))
 	}()
 	go func() {
 		defer wg.Done()
@@ -741,29 +743,26 @@ func (srv *Server) handleSession(
 		if asciicastRec != nil {
 			writers = io.MultiWriter(writers, asciicastRec)
 		}
-		_, _ = io.CopyBuffer(writers, backendStderr, buf.([]byte))
+		_, _ = io.CopyBuffer(writers, backendChannel.Stderr(), buf.([]byte))
 	}()
 
 	go func() {
-		if err := srv.handleRequests(backendSession, authConn.pubKeyOpts, requests, asciicastRec, asciicastHeader); err != nil {
+		if err := srv.handleRequests(backendChannel, authConn.pubKeyOpts, requests, asciicastRec, asciicastHeader); err != nil {
 			slog.Error("failed to handle request", "error", err)
 		}
-		_ = backendSession.Close()
+		_ = backendChannel.Close()
 	}()
 
 	wg.Wait()
 
-	exitStatus := uint32(0)
-	if err = backendSession.Wait(); err != nil && err != io.EOF {
-		exitStatus = uint32(255)
-		if exitErr, ok := err.(*ssh.ExitError); ok {
-			if n := exitErr.ExitStatus(); n >= 0 && n <= 255 {
-				exitStatus = uint32(n)
-			}
+	exitStatus := uint32(255)
+	if exitReq := <-exited; exitReq != nil {
+		_, _ = frontendChannel.SendRequest(exitReq.Type, false, exitReq.Payload)
+		var payload struct{ ExitStatus uint32 }
+		if exitReq.Type == "exit-status" && ssh.Unmarshal(exitReq.Payload, &payload) == nil {
+			exitStatus = payload.ExitStatus
 		}
 	}
-
-	_, _ = frontendChannel.SendRequest("exit-status", false, ssh.Marshal(struct{ ExitStatus uint32 }{exitStatus}))
 
 	if asciicastRec != nil {
 		if _, err := asciicastRec.Write([]byte("\x1bc")); err != nil {
@@ -778,7 +777,7 @@ func (srv *Server) handleSession(
 }
 
 func (srv *Server) handleRequests(
-	backendSession *ssh.Session, authKeyOpts *authkeys.AuthorizedKeyOptions, requests <-chan *ssh.Request,
+	backendChannel ssh.Channel, authKeyOpts *authkeys.AuthorizedKeyOptions, requests <-chan *ssh.Request,
 	asciicastRec *recorder.AsciicastV3Recorder, asciicastHeader *recorder.AsciicastV3Header,
 ) error {
 	ptyRequested := false
@@ -801,33 +800,13 @@ func (srv *Server) handleRequests(
 				slog.Error("failed to parse pty-req payload", "error", err)
 				break
 			}
-			var err error
-			modes := ssh.TerminalModes{}
-			modesBuf := []byte(payload.Modelist)
-			for len(modesBuf) > 0 {
-				opcode := modesBuf[0]
-				if opcode == 0 {
-					break
-				}
-				if len(modesBuf) < 5 {
-					err = fmt.Errorf("malformed modes string in pty-req")
-					break
-				}
-				val := binary.BigEndian.Uint32(modesBuf[1:5])
-				modes[opcode] = val
-				modesBuf = modesBuf[5:]
-			}
-			if err != nil {
-				slog.Error("failed to parse pty-req modes", "error", err)
-				break
-			}
 			if asciicastHeader != nil {
 				asciicastHeader.Term.Cols = payload.Columns
 				asciicastHeader.Term.Rows = payload.Rows
 				asciicastHeader.Term.Type = payload.Term
 				asciicastHeader.Env["TERM"] = payload.Term
 			}
-			if err = backendSession.RequestPty(payload.Term, int(payload.Rows), int(payload.Columns), modes); err != nil {
+			if err := srv.sendRequest(backendChannel, req.Type, req.Payload); err != nil {
 				slog.Error("failed to request pty", "error", err)
 				break
 			}
@@ -852,7 +831,7 @@ func (srv *Server) handleRequests(
 					break
 				}
 			}
-			if err := backendSession.WindowChange(int(payload.Rows), int(payload.Columns)); err != nil {
+			if _, err := backendChannel.SendRequest(req.Type, false, req.Payload); err != nil {
 				slog.Error("failed to send window-change", "error", err)
 				break
 			}
@@ -874,7 +853,7 @@ func (srv *Server) handleRequests(
 			if asciicastHeader != nil {
 				asciicastHeader.Env[payload.Name] = payload.Value
 			}
-			if err := backendSession.Setenv(payload.Name, payload.Value); err != nil {
+			if err := srv.sendRequest(backendChannel, req.Type, req.Payload); err != nil {
 				slog.Error("failed to set env", "error", err)
 				break
 			}
@@ -891,10 +870,11 @@ func (srv *Server) handleRequests(
 				slog.Error("failed to parse exec payload", "error", err)
 				break
 			}
+			envPayload := ssh.Marshal(struct{ Name, Value string }{"SSH_ORIGINAL_COMMAND", payload.Command})
 			command := authKeyOpts.Command
 			if command == "" {
 				command = payload.Command
-			} else if err := backendSession.Setenv("SSH_ORIGINAL_COMMAND", payload.Command); err != nil {
+			} else if err := srv.sendRequest(backendChannel, "env", envPayload); err != nil {
 				slog.Warn("failed to set SSH_ORIGINAL_COMMAND", "error", err)
 			}
 			if asciicastRec != nil && asciicastHeader != nil {
@@ -910,7 +890,7 @@ func (srv *Server) handleRequests(
 					}
 				}
 			}
-			if err := backendSession.Start(command); err != nil {
+			if err := srv.sendRequest(backendChannel, "exec", ssh.Marshal(struct{ Command string }{command})); err != nil {
 				slog.Error("session run error", "error", err)
 				break
 			}
@@ -935,12 +915,12 @@ func (srv *Server) handleRequests(
 				}
 			}
 			if command == "" {
-				if err := backendSession.Shell(); err != nil {
+				if err := srv.sendRequest(backendChannel, "shell", nil); err != nil {
 					slog.Error("session shell error", "error", err)
 					break
 				}
 			} else {
-				if err := backendSession.Start(command); err != nil {
+				if err := srv.sendRequest(backendChannel, "exec", ssh.Marshal(struct{ Command string }{command})); err != nil {
 					slog.Error("session run error", "error", err)
 					break
 				}
@@ -973,7 +953,7 @@ func (srv *Server) handleRequests(
 						}
 					}
 				}
-				if err := backendSession.RequestSubsystem(payload.Subsystem); err != nil {
+				if err := srv.sendRequest(backendChannel, req.Type, req.Payload); err != nil {
 					slog.Error("failed to request sftp subsystem", "error", err)
 					break
 				}
@@ -992,6 +972,14 @@ func (srv *Server) handleRequests(
 	}
 
 	return nil
+}
+
+func (srv *Server) sendRequest(channel ssh.Channel, name string, payload []byte) error {
+	ok, err := channel.SendRequest(name, true, payload)
+	if err == nil && !ok {
+		err = fmt.Errorf("%s request failed", name)
+	}
+	return err
 }
 
 func (srv *Server) isClientEnvAllowed(authKeyOpts *authkeys.AuthorizedKeyOptions, name string) bool {

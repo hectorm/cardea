@@ -428,7 +428,14 @@ func (srv *Server) handleSessionShell(channel ssh.Channel, environ *Environ) err
 }
 
 func (srv *Server) handleSFTPSubsystem(channel ssh.Channel) error {
-	return channel.Close()
+	defer func() { _ = channel.Close() }()
+
+	if _, err := channel.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+		return err
+	}
+	_, err := channel.SendRequest("exit-status", false, ssh.Marshal(struct{ ExitStatus uint32 }{42}))
+
+	return err
 }
 
 func (srv *Server) handleDirectTCPIP(newChannel ssh.NewChannel) error {

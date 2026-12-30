@@ -1068,6 +1068,17 @@ func TestBastionSSHServer(t *testing.T) {
 			t.Errorf("unexpected output: got %q, want %q", string(output), expectedOutput)
 			return
 		}
+
+		_, _, stdout, err := createShellSession(t, bastionConn)
+		if err != nil {
+			t.Errorf("failed to create shell session: %v", err)
+			return
+		}
+
+		if _, err := readUntil(2*time.Second, stdout, "This account is currently not available.", 100); err != nil {
+			t.Errorf("expected command to replace shell, but got error: %v", err)
+			return
+		}
 	})
 
 	t.Run("no_port_forwarding", func(t *testing.T) {
@@ -2424,29 +2435,39 @@ func TestBastionSSHServer(t *testing.T) {
 			return
 		}
 
-		session, err := bastionConn.NewSession()
+		channel, requests, err := bastionConn.OpenChannel("session", nil)
 		if err != nil {
-			t.Errorf("failed to create session: %v", err)
+			t.Errorf("failed to open channel: %v", err)
 			return
 		}
-		defer func() { _ = session.Close() }()
+		defer func() { _ = channel.Close() }()
 
-		if err = session.RequestSubsystem("sftp"); err != nil {
+		if ok, err := channel.SendRequest("subsystem", true, ssh.Marshal(struct{ Subsystem string }{"sftp"})); err != nil || !ok {
 			t.Errorf("expected sftp subsystem to be accepted, but got error: %v", err)
 			return
-		} else {
-			// We expect the mock SFTP server to close the session immediately
-			done := make(chan error, 1)
-			go func() {
-				done <- session.Wait()
-			}()
+		}
 
-			select {
-			case <-done:
-			case <-time.After(1 * time.Second):
-				t.Error("SFTP session did not close within timeout")
+		// We expect the mock SFTP server to close the session immediately
+		done := make(chan uint32, 1)
+		go func() {
+			var payload struct{ ExitStatus uint32 }
+			for req := range requests {
+				if req.Type == "exit-status" {
+					_ = ssh.Unmarshal(req.Payload, &payload)
+				}
+			}
+			done <- payload.ExitStatus
+		}()
+
+		select {
+		case exitStatus := <-done:
+			if exitStatus != 42 {
+				t.Errorf("unexpected exit status: got %d, want 42", exitStatus)
 				return
 			}
+		case <-time.After(1 * time.Second):
+			t.Error("SFTP session did not close within timeout")
+			return
 		}
 	})
 
