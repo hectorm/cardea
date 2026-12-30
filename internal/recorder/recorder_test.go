@@ -107,4 +107,40 @@ func TestAsciicastV3Recorder(t *testing.T) {
 			return
 		}
 	})
+
+	t.Run("pause", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "session.cast.gz")
+		rec := NewAsciicastV3Recorder(path)
+
+		if err := rec.WriteHeader(NewAsciicastV3Header("title")); err != nil {
+			t.Errorf("failed to write header: %v", err)
+			return
+		}
+		if err := rec.Pause("command"); err != nil {
+			t.Errorf("failed to pause recording: %v", err)
+			return
+		}
+		if _, err := rec.Write([]byte("hidden")); err != nil {
+			t.Errorf("failed to write output: %v", err)
+			return
+		}
+		if err := rec.WriteHeader(NewAsciicastV3Header("title")); err != nil {
+			t.Errorf("failed to write header: %v", err)
+			return
+		}
+		if _, err := rec.Write([]byte("output")); err != nil {
+			t.Errorf("failed to write output: %v", err)
+			return
+		}
+		if err := rec.Close(); err != nil {
+			t.Errorf("failed to close recorder: %v", err)
+			return
+		}
+
+		lines := readLines(t, path)
+		if len(lines) != 3 || !strings.Contains(lines[1], "[recording paused]") || !strings.Contains(lines[2], "output") {
+			t.Errorf("expected header, pause message and output, got %q", lines)
+			return
+		}
+	})
 }

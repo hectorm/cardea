@@ -95,6 +95,7 @@ func (r *AsciicastV3Recorder) WriteHeader(header *AsciicastV3Header) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	r.paused = false
 	if r.closed || r.writer != nil {
 		return nil
 	}
