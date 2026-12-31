@@ -208,17 +208,6 @@ permitconnect="user1@host1:port1,user2@host2:port2",permitopen="host1:port1,host
   - Absolute requests only match absolute patterns, and relative requests only match relative patterns.
   - By default, remote socket forwarding is disabled.
   - **Example:** `permitsocketlisten="/tmp/agent.sock"`.
-- **`environment`**: controls environment variables on the backend session (can be specified multiple times). Three forms are supported:
-  - **`NAME=value`**: sets a server-side variable. The client cannot override it. If specified multiple times for the same name, the last one wins.
-  - **`+PATTERN`**: allows the client to forward variables matching the glob pattern.
-  - **`-PATTERN`**: blocks the client from forwarding variables matching the glob pattern.
-  - By default, all client environment variables are blocked. Rules are evaluated in order; the last matching `+` or `-` rule wins.
-  - The backend SSH server must be configured to accept the variables (e.g., `AcceptEnv NAME` in OpenSSH's `sshd_config`).
-  - **Example:** `environment="LANG=en_US.UTF-8",environment="+TERM",environment="+LC_*",environment="-LC_MESSAGES"`.
-- **`from`**: comma-separated list of source IP patterns that are allowed to use this key (can be specified multiple times).
-  - Supports glob patterns and CIDR blocks for hosts.
-  - Supports negation with `!` prefix (patterns are evaluated in order, negation overrides previous matches).
-  - **Example:** `from="10.0.0.0/8,!10.0.1.1"`.
 - **`start-time`**: timestamp before which the key is not yet valid.
   - **Format:** `YYYYMMDD[HHMM[SS]][Z]`, where `Z` indicates UTC (local time is used if omitted).
   - If multiple `start-time` options are specified, the one furthest in the future is used.
@@ -237,8 +226,19 @@ permitconnect="user1@host1:port1,user2@host2:port2",permitopen="host1:port1,host
   - If multiple `time-window` options are specified, windows are accumulated (OR logic).
   - **Example:** `time-window="dow:mon-fri hour:8-17 tz:Europe/Madrid"`.
   - **Example:** `time-window="dow:mon-thu hour:8-17 tz:Europe/Madrid,dow:fri hour:8-14 tz:Europe/Madrid"`.
+- **`from`**: comma-separated list of source IP patterns that are allowed to use this key (can be specified multiple times).
+  - Supports glob patterns and CIDR blocks for hosts.
+  - Supports negation with `!` prefix (patterns are evaluated in order, negation overrides previous matches).
+  - **Example:** `from="10.0.0.0/8,!10.0.1.1"`.
 - **`command`**: force execution of a specific command.
   - **Example:** `command="nologin"`.
+- **`environment`**: controls environment variables on the backend session (can be specified multiple times). Three forms are supported:
+  - **`NAME=value`**: sets a server-side variable. The client cannot override it. If specified multiple times for the same name, the last one wins.
+  - **`+PATTERN`**: allows the client to forward variables matching the glob pattern.
+  - **`-PATTERN`**: blocks the client from forwarding variables matching the glob pattern.
+  - By default, all client environment variables are blocked. Rules are evaluated in order; the last matching `+` or `-` rule wins.
+  - The backend SSH server must be configured to accept the variables (e.g., `AcceptEnv NAME` in OpenSSH's `sshd_config`).
+  - **Example:** `environment="LANG=en_US.UTF-8",environment="+TERM",environment="+LC_*",environment="-LC_MESSAGES"`.
 - **`no-pty`**: disable pseudo-terminal allocation.
 - **`pty`**: enable pseudo-terminal allocation (overrides `restrict` or `no-pty`).
 - **`no-port-forwarding`**: disable both local and remote port forwarding.

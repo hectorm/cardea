@@ -756,135 +756,6 @@ func TestBastionSSHServer(t *testing.T) {
 		}
 	})
 
-	t.Run("environment", func(t *testing.T) {
-		cli, cliPublicKey, err := setupClient(t)
-		if err != nil {
-			t.Errorf("failed to setup client: %v", err)
-			return
-		}
-		cli.User = fmt.Sprintf("alice@%s", mockAddr)
-		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
-
-		tests := []struct {
-			name     string
-			envOpts  string
-			varName  string
-			cliValue string
-			expected string
-		}{
-			{name: "single_variable", envOpts: `environment="FOO=bar"`, varName: "FOO", expected: "bar"},
-			{name: "multiple_variables", envOpts: `environment="AAA=111",environment="BBB=222"`, varName: "AAA", expected: "111"},
-			{name: "value_with_equals", envOpts: `environment="KEY=val=ue"`, varName: "KEY", expected: "val=ue"},
-			{name: "duplicate_last_wins", envOpts: `environment="FOO=first",environment="FOO=last"`, varName: "FOO", expected: "last"},
-			{name: "deny_client_by_default", envOpts: ``, varName: "FOO", cliValue: "client", expected: ""},
-			{name: "accept_client_variable", envOpts: `environment="+FOO"`, varName: "FOO", cliValue: "client", expected: "client"},
-			{name: "client_cannot_override", envOpts: `environment="FOO=server",environment="+FOO"`, varName: "FOO", cliValue: "client", expected: "server"},
-			{name: "accept_wildcard", envOpts: `environment="+LC_*"`, varName: "LC_ALL", cliValue: "C", expected: "C"},
-			{name: "deny_overrides_accept", envOpts: `environment="+LC_*",environment="-LC_MESSAGES"`, varName: "LC_MESSAGES", cliValue: "C", expected: ""},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				var authKeysContent string
-				if tt.envOpts != "" {
-					authKeysContent = fmt.Sprintf(`permitconnect="alice@%s",%s %s`, mockAddr, tt.envOpts, cliAuthorizedKeyStr)
-				} else {
-					authKeysContent = fmt.Sprintf(`permitconnect="alice@%s" %s`, mockAddr, cliAuthorizedKeyStr)
-				}
-				bastionSrv, err := setupBastionServer(t,
-					authKeysContent,
-					fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
-				)
-				if err != nil {
-					t.Errorf("failed to setup bastion server: %v", err)
-					return
-				}
-
-				bastionConn, err := connectToServer(t, cli, bastionSrv)
-				if err != nil {
-					t.Errorf("failed to connect to server: %v", err)
-					return
-				}
-
-				session, err := bastionConn.NewSession()
-				if err != nil {
-					t.Errorf("failed to create session: %v", err)
-					return
-				}
-				defer func() { _ = session.Close() }()
-
-				if tt.cliValue != "" {
-					if err := session.Setenv(tt.varName, tt.cliValue); err != nil {
-						t.Errorf("failed to set env: %v", err)
-						return
-					}
-				}
-
-				output, err := session.Output("printenv " + tt.varName)
-				if err != nil {
-					t.Errorf("failed to execute command: %v", err)
-					return
-				}
-				if got := strings.TrimRight(string(output), "\r\n"); got != tt.expected {
-					t.Errorf("unexpected output: got %q, want %q", got, tt.expected)
-					return
-				}
-			})
-		}
-	})
-
-	t.Run("from", func(t *testing.T) {
-		cli, cliPublicKey, err := setupClient(t)
-		if err != nil {
-			t.Errorf("failed to setup client: %v", err)
-			return
-		}
-		cli.User = fmt.Sprintf("alice@%s", mockAddr)
-		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
-
-		tests := []struct {
-			name    string
-			pattern string
-			ok      bool
-		}{
-			{name: "exact_ipv4", pattern: "127.0.0.1", ok: true},
-			{name: "cidr_ipv4", pattern: "127.0.0.0/8", ok: true},
-			{name: "cidr_ipv4_nomatch", pattern: "192.168.0.0/16", ok: false},
-			{name: "wildcard_ipv4", pattern: "127.0.0.*", ok: true},
-			{name: "wildcard_ipv4_nomatch", pattern: "192.168.0.*", ok: false},
-			{name: "wildcard_any", pattern: "*", ok: true},
-			{name: "multiple_patterns", pattern: "192.168.0.0/16,127.0.0.0/8", ok: true},
-			{name: "negation", pattern: "!127.0.0.1", ok: false},
-			{name: "negation_cidr", pattern: "!127.0.0.0/8", ok: false},
-			{name: "negation_with_allow", pattern: "!192.168.0.0/16,127.0.0.0/8", ok: true},
-			{name: "negation_override", pattern: "127.0.0.0/8,!127.0.0.1", ok: false},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				bastionSrv, err := setupBastionServer(t,
-					fmt.Sprintf(`from="%s",permitconnect="alice@*:*" %s`, tt.pattern, cliAuthorizedKeyStr),
-					fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
-				)
-				if err != nil {
-					t.Errorf("failed to setup bastion server: %v", err)
-					return
-				}
-
-				_, err = connectToServer(t, cli, bastionSrv)
-				if tt.ok {
-					if err != nil {
-						t.Errorf("expected connection to succeed, but it failed: %v", err)
-					}
-				} else {
-					if err == nil {
-						t.Error("expected connection to fail, but it succeeded")
-					}
-				}
-			})
-		}
-	})
-
 	t.Run("start_time", func(t *testing.T) {
 		cli, cliPublicKey, err := setupClient(t)
 		if err != nil {
@@ -1030,6 +901,58 @@ func TestBastionSSHServer(t *testing.T) {
 		}
 	})
 
+	t.Run("from", func(t *testing.T) {
+		cli, cliPublicKey, err := setupClient(t)
+		if err != nil {
+			t.Errorf("failed to setup client: %v", err)
+			return
+		}
+		cli.User = fmt.Sprintf("alice@%s", mockAddr)
+		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
+
+		tests := []struct {
+			name    string
+			pattern string
+			ok      bool
+		}{
+			{name: "exact_ipv4", pattern: "127.0.0.1", ok: true},
+			{name: "cidr_ipv4", pattern: "127.0.0.0/8", ok: true},
+			{name: "cidr_ipv4_nomatch", pattern: "192.168.0.0/16", ok: false},
+			{name: "wildcard_ipv4", pattern: "127.0.0.*", ok: true},
+			{name: "wildcard_ipv4_nomatch", pattern: "192.168.0.*", ok: false},
+			{name: "wildcard_any", pattern: "*", ok: true},
+			{name: "multiple_patterns", pattern: "192.168.0.0/16,127.0.0.0/8", ok: true},
+			{name: "negation", pattern: "!127.0.0.1", ok: false},
+			{name: "negation_cidr", pattern: "!127.0.0.0/8", ok: false},
+			{name: "negation_with_allow", pattern: "!192.168.0.0/16,127.0.0.0/8", ok: true},
+			{name: "negation_override", pattern: "127.0.0.0/8,!127.0.0.1", ok: false},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				bastionSrv, err := setupBastionServer(t,
+					fmt.Sprintf(`from="%s",permitconnect="alice@*:*" %s`, tt.pattern, cliAuthorizedKeyStr),
+					fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
+				)
+				if err != nil {
+					t.Errorf("failed to setup bastion server: %v", err)
+					return
+				}
+
+				_, err = connectToServer(t, cli, bastionSrv)
+				if tt.ok {
+					if err != nil {
+						t.Errorf("expected connection to succeed, but it failed: %v", err)
+					}
+				} else {
+					if err == nil {
+						t.Error("expected connection to fail, but it succeeded")
+					}
+				}
+			})
+		}
+	})
+
 	t.Run("command", func(t *testing.T) {
 		cli, cliPublicKey, err := setupClient(t)
 		if err != nil {
@@ -1081,6 +1004,120 @@ func TestBastionSSHServer(t *testing.T) {
 		}
 	})
 
+	t.Run("environment", func(t *testing.T) {
+		cli, cliPublicKey, err := setupClient(t)
+		if err != nil {
+			t.Errorf("failed to setup client: %v", err)
+			return
+		}
+		cli.User = fmt.Sprintf("alice@%s", mockAddr)
+		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
+
+		tests := []struct {
+			name     string
+			envOpts  string
+			varName  string
+			cliValue string
+			expected string
+		}{
+			{name: "single_variable", envOpts: `environment="FOO=bar"`, varName: "FOO", expected: "bar"},
+			{name: "multiple_variables", envOpts: `environment="AAA=111",environment="BBB=222"`, varName: "AAA", expected: "111"},
+			{name: "value_with_equals", envOpts: `environment="KEY=val=ue"`, varName: "KEY", expected: "val=ue"},
+			{name: "duplicate_last_wins", envOpts: `environment="FOO=first",environment="FOO=last"`, varName: "FOO", expected: "last"},
+			{name: "deny_client_by_default", envOpts: ``, varName: "FOO", cliValue: "client", expected: ""},
+			{name: "accept_client_variable", envOpts: `environment="+FOO"`, varName: "FOO", cliValue: "client", expected: "client"},
+			{name: "client_cannot_override", envOpts: `environment="FOO=server",environment="+FOO"`, varName: "FOO", cliValue: "client", expected: "server"},
+			{name: "accept_wildcard", envOpts: `environment="+LC_*"`, varName: "LC_ALL", cliValue: "C", expected: "C"},
+			{name: "deny_overrides_accept", envOpts: `environment="+LC_*",environment="-LC_MESSAGES"`, varName: "LC_MESSAGES", cliValue: "C", expected: ""},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				var authKeysContent string
+				if tt.envOpts != "" {
+					authKeysContent = fmt.Sprintf(`permitconnect="alice@%s",%s %s`, mockAddr, tt.envOpts, cliAuthorizedKeyStr)
+				} else {
+					authKeysContent = fmt.Sprintf(`permitconnect="alice@%s" %s`, mockAddr, cliAuthorizedKeyStr)
+				}
+				bastionSrv, err := setupBastionServer(t,
+					authKeysContent,
+					fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
+				)
+				if err != nil {
+					t.Errorf("failed to setup bastion server: %v", err)
+					return
+				}
+
+				bastionConn, err := connectToServer(t, cli, bastionSrv)
+				if err != nil {
+					t.Errorf("failed to connect to server: %v", err)
+					return
+				}
+
+				session, err := bastionConn.NewSession()
+				if err != nil {
+					t.Errorf("failed to create session: %v", err)
+					return
+				}
+				defer func() { _ = session.Close() }()
+
+				if tt.cliValue != "" {
+					if err := session.Setenv(tt.varName, tt.cliValue); err != nil {
+						t.Errorf("failed to set env: %v", err)
+						return
+					}
+				}
+
+				output, err := session.Output("printenv " + tt.varName)
+				if err != nil {
+					t.Errorf("failed to execute command: %v", err)
+					return
+				}
+				if got := strings.TrimRight(string(output), "\r\n"); got != tt.expected {
+					t.Errorf("unexpected output: got %q, want %q", got, tt.expected)
+					return
+				}
+			})
+		}
+	})
+
+	t.Run("no_pty", func(t *testing.T) {
+		cli, cliPublicKey, err := setupClient(t)
+		if err != nil {
+			t.Errorf("failed to setup client: %v", err)
+			return
+		}
+		cli.User = fmt.Sprintf("alice@%s", mockAddr)
+		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
+
+		bastionSrv, err := setupBastionServer(t,
+			fmt.Sprintf(`permitconnect="alice@%s",no-pty %s`, mockAddr, cliAuthorizedKeyStr),
+			fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
+		)
+		if err != nil {
+			t.Errorf("failed to setup bastion server: %v", err)
+			return
+		}
+
+		bastionConn, err := connectToServer(t, cli, bastionSrv)
+		if err != nil {
+			t.Errorf("failed to connect to server: %v", err)
+			return
+		}
+
+		session, err := bastionConn.NewSession()
+		if err != nil {
+			t.Errorf("failed to create session: %v", err)
+			return
+		}
+		defer func() { _ = session.Close() }()
+
+		if err = session.RequestPty("xterm", 80, 24, ssh.TerminalModes{}); err == nil {
+			t.Error("expected pty request to fail, but it succeeded")
+			return
+		}
+	})
+
 	t.Run("no_port_forwarding", func(t *testing.T) {
 		cli, cliPublicKey, err := setupClient(t)
 		if err != nil {
@@ -1122,43 +1159,6 @@ func TestBastionSSHServer(t *testing.T) {
 		if listener, err := bastionConn.Listen("tcp", "127.0.0.1:0"); err == nil {
 			_ = listener.Close()
 			t.Error("expected listen to fail, but it succeeded")
-			return
-		}
-	})
-
-	t.Run("no_pty", func(t *testing.T) {
-		cli, cliPublicKey, err := setupClient(t)
-		if err != nil {
-			t.Errorf("failed to setup client: %v", err)
-			return
-		}
-		cli.User = fmt.Sprintf("alice@%s", mockAddr)
-		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
-
-		bastionSrv, err := setupBastionServer(t,
-			fmt.Sprintf(`permitconnect="alice@%s",no-pty %s`, mockAddr, cliAuthorizedKeyStr),
-			fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
-		)
-		if err != nil {
-			t.Errorf("failed to setup bastion server: %v", err)
-			return
-		}
-
-		bastionConn, err := connectToServer(t, cli, bastionSrv)
-		if err != nil {
-			t.Errorf("failed to connect to server: %v", err)
-			return
-		}
-
-		session, err := bastionConn.NewSession()
-		if err != nil {
-			t.Errorf("failed to create session: %v", err)
-			return
-		}
-		defer func() { _ = session.Close() }()
-
-		if err = session.RequestPty("xterm", 80, 24, ssh.TerminalModes{}); err == nil {
-			t.Error("expected pty request to fail, but it succeeded")
 			return
 		}
 	})

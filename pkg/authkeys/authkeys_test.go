@@ -262,7 +262,7 @@ func TestAuthkeys(t *testing.T) {
 					permitconnect="*@opts-composed.example.com:22",COMPOSED_OPTIONS %s
 					`, bobKeyAuth),
 					want: map[string][]AuthorizedKey{
-						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "opts-composed.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, NoPortForwarding: true, NoPty: true}}},
+						bobKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "opts-composed.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, NoPty: true, NoPortForwarding: true}}},
 					},
 				},
 				{
@@ -565,15 +565,15 @@ func TestAuthkeys(t *testing.T) {
 					permitlisten="localhost:8080",permitlisten="localhost:9090",\
 					permitsocketopen="/tmp/first.sock",permitsocketopen="/tmp/last.sock",\
 					permitsocketlisten="/tmp/first.sock",permitsocketlisten="/tmp/last.sock",\
-					environment="FOO=bar",environment="BAZ=quux",\
-					from="10.0.0.0/8",from="172.16.0.0/12",\
 					start-time="20060101Z",start-time="20060102Z",\
 					expiry-time="20060101Z",expiry-time="20060102Z",\
 					time-window="dow:mon-thu hour:8-17 tz:Europe/Madrid",time-window="dow:fri hour:8-14 tz:Europe/Madrid",\
+					from="10.0.0.0/8",from="172.16.0.0/12",\
 					command="first",command="last",\
+					environment="FOO=bar",environment="BAZ=quux",\
+					no-pty,pty,\
 					no-port-forwarding,port-forwarding,\
 					no-socket-forwarding,socket-forwarding,\
-					no-pty,pty,\
 					no-recording,recording \
 					%s
 					`, aliceKeyAuth),
@@ -584,15 +584,15 @@ func TestAuthkeys(t *testing.T) {
 							PermitListens:       []PermitTCP{{Host: "localhost", Port: "8080"}, {Host: "localhost", Port: "9090"}},
 							PermitSocketOpens:   []PermitSocket{{Path: "/tmp/first.sock"}, {Path: "/tmp/last.sock"}},
 							PermitSocketListens: []PermitSocket{{Path: "/tmp/first.sock"}, {Path: "/tmp/last.sock"}},
-							Environments:        []Environment{{Name: "FOO", Value: "bar"}, {Name: "BAZ", Value: "quux"}},
-							Froms:               []string{"10.0.0.0/8", "172.16.0.0/12"},
 							StartTime:           func() *time.Time { t := time.Date(2006, 1, 2, 0, 0, 0, 0, time.UTC); return &t }(),
 							ExpiryTime:          func() *time.Time { t := time.Date(2006, 1, 1, 0, 0, 0, 0, time.UTC); return &t }(),
 							TimeWindow: func() *timewindow.TimeWindow {
 								tw, _ := timewindow.Parse("dow:mon-thu hour:8-17 tz:Europe/Madrid,dow:fri hour:8-14 tz:Europe/Madrid")
 								return tw
 							}(),
-							Command: "last",
+							Froms:        []string{"10.0.0.0/8", "172.16.0.0/12"},
+							Command:      "last",
+							Environments: []Environment{{Name: "FOO", Value: "bar"}, {Name: "BAZ", Value: "quux"}},
 						}}},
 					},
 				},
@@ -688,26 +688,6 @@ func TestAuthkeys(t *testing.T) {
 									return
 								}
 							}
-							if len(opts.Environments) != len(expectedOpts.Environments) {
-								t.Errorf("expected %d environments for key, got %d", len(expectedOpts.Environments), len(opts.Environments))
-								return
-							}
-							for j, env := range opts.Environments {
-								if env != expectedOpts.Environments[j] {
-									t.Errorf("expected environment %+v for key, got %+v", expectedOpts.Environments[j], env)
-									return
-								}
-							}
-							if len(opts.Froms) != len(expectedOpts.Froms) {
-								t.Errorf("expected %d froms for key, got %d", len(expectedOpts.Froms), len(opts.Froms))
-								return
-							}
-							for j, from := range opts.Froms {
-								if from != expectedOpts.Froms[j] {
-									t.Errorf("expected from %q for key, got %q", expectedOpts.Froms[j], from)
-									return
-								}
-							}
 							if (opts.StartTime == nil) != (expectedOpts.StartTime == nil) {
 								t.Errorf("expected start-time %v for key, got %v", expectedOpts.StartTime, opts.StartTime)
 								return
@@ -732,8 +712,32 @@ func TestAuthkeys(t *testing.T) {
 								t.Errorf("expected time-window %s for key, got %s", expectedOpts.TimeWindow, opts.TimeWindow)
 								return
 							}
+							if len(opts.Froms) != len(expectedOpts.Froms) {
+								t.Errorf("expected %d froms for key, got %d", len(expectedOpts.Froms), len(opts.Froms))
+								return
+							}
+							for j, from := range opts.Froms {
+								if from != expectedOpts.Froms[j] {
+									t.Errorf("expected from %q for key, got %q", expectedOpts.Froms[j], from)
+									return
+								}
+							}
 							if opts.Command != expectedOpts.Command {
 								t.Errorf("expected command %q for key, got %q", expectedOpts.Command, opts.Command)
+								return
+							}
+							if len(opts.Environments) != len(expectedOpts.Environments) {
+								t.Errorf("expected %d environments for key, got %d", len(expectedOpts.Environments), len(opts.Environments))
+								return
+							}
+							for j, env := range opts.Environments {
+								if env != expectedOpts.Environments[j] {
+									t.Errorf("expected environment %+v for key, got %+v", expectedOpts.Environments[j], env)
+									return
+								}
+							}
+							if opts.NoPty != expectedOpts.NoPty {
+								t.Errorf("expected no-pty %t for key, got %t", expectedOpts.NoPty, opts.NoPty)
 								return
 							}
 							if opts.NoPortForwarding != expectedOpts.NoPortForwarding {
@@ -742,10 +746,6 @@ func TestAuthkeys(t *testing.T) {
 							}
 							if opts.NoSocketForwarding != expectedOpts.NoSocketForwarding {
 								t.Errorf("expected no-socket-forwarding %t for key, got %t", expectedOpts.NoSocketForwarding, opts.NoSocketForwarding)
-								return
-							}
-							if opts.NoPty != expectedOpts.NoPty {
-								t.Errorf("expected no-pty %t for key, got %t", expectedOpts.NoPty, opts.NoPty)
 								return
 							}
 							if opts.NoRecording != expectedOpts.NoRecording {
@@ -832,18 +832,6 @@ func TestAuthkeys(t *testing.T) {
 				// Invalid permitsocketlisten
 				{name: "permitsocketlisten_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",permitsocketlisten="" %s`, aliceKeyAuth)},
 				{name: "permitsocketlisten_exceeding_length", content: fmt.Sprintf(`permitconnect="*@example.com:22",permitsocketlisten="/%s" %s`, strings.Repeat("a", 550), aliceKeyAuth)},
-				// Invalid environment
-				{name: "environment_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="" %s`, aliceKeyAuth)},
-				{name: "environment_missing_equals", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="NOEQUALS" %s`, aliceKeyAuth)},
-				{name: "environment_empty_name", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="=value" %s`, aliceKeyAuth)},
-				{name: "environment_invalid_name_hyphen", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="BAD-NAME=value" %s`, aliceKeyAuth)},
-				{name: "environment_invalid_name_dot", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="BAD.NAME=value" %s`, aliceKeyAuth)},
-				{name: "environment_empty_accept_pattern", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="+" %s`, aliceKeyAuth)},
-				{name: "environment_empty_deny_pattern", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="-" %s`, aliceKeyAuth)},
-				{name: "environment_invalid_accept_glob", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="+VAR[" %s`, aliceKeyAuth)},
-				{name: "environment_invalid_deny_glob", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="-VAR[" %s`, aliceKeyAuth)},
-				// Invalid from
-				{name: "from_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",from="" %s`, aliceKeyAuth)},
 				// Invalid start-time
 				{name: "start_time_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",start-time="" %s`, aliceKeyAuth)},
 				{name: "start_time_invalid_length", content: fmt.Sprintf(`permitconnect="*@example.com:22",start-time="2020Z" %s`, aliceKeyAuth)},
@@ -888,6 +876,18 @@ func TestAuthkeys(t *testing.T) {
 				{name: "time_window_non_integer", content: fmt.Sprintf(`permitconnect="*@example.com:22",time-window="hour:9.5" %s`, aliceKeyAuth)},
 				{name: "time_window_overflow", content: fmt.Sprintf(`permitconnect="*@example.com:22",time-window="hour:999999999999" %s`, aliceKeyAuth)},
 				{name: "time_window_empty_range_component", content: fmt.Sprintf(`permitconnect="*@example.com:22",time-window="hour:1//5" %s`, aliceKeyAuth)},
+				// Invalid from
+				{name: "from_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",from="" %s`, aliceKeyAuth)},
+				// Invalid environment
+				{name: "environment_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="" %s`, aliceKeyAuth)},
+				{name: "environment_missing_equals", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="NOEQUALS" %s`, aliceKeyAuth)},
+				{name: "environment_empty_name", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="=value" %s`, aliceKeyAuth)},
+				{name: "environment_invalid_name_hyphen", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="BAD-NAME=value" %s`, aliceKeyAuth)},
+				{name: "environment_invalid_name_dot", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="BAD.NAME=value" %s`, aliceKeyAuth)},
+				{name: "environment_empty_accept_pattern", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="+" %s`, aliceKeyAuth)},
+				{name: "environment_empty_deny_pattern", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="-" %s`, aliceKeyAuth)},
+				{name: "environment_invalid_accept_glob", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="+VAR[" %s`, aliceKeyAuth)},
+				{name: "environment_invalid_deny_glob", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="-VAR[" %s`, aliceKeyAuth)},
 				// Quote/line continuation edge cases
 				{name: "unterminated_quoted_string", content: fmt.Sprintf(`permitconnect="*@example.com:22 %s`, aliceKeyAuth)},
 				{name: "crlf_inside_quoted_string", content: fmt.Sprintf("permitconnect=\"*@example.com:22\",command=\"echo \r\ntest\" %s", aliceKeyAuth)},
@@ -1139,9 +1139,9 @@ func TestAuthkeys(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if !opts.NoPortForwarding || !opts.NoSocketForwarding || !opts.NoPty {
-				t.Errorf("expected restrict to set all restrictions, got no-port-forwarding=%t no-socket-forwarding=%t no-pty=%t",
-					opts.NoPortForwarding, opts.NoSocketForwarding, opts.NoPty)
+			if !opts.NoPty || !opts.NoPortForwarding || !opts.NoSocketForwarding {
+				t.Errorf("expected restrict to set all restrictions, got no-pty=%t no-port-forwarding=%t no-socket-forwarding=%t",
+					opts.NoPty, opts.NoPortForwarding, opts.NoSocketForwarding)
 			}
 		})
 
@@ -1150,9 +1150,9 @@ func TestAuthkeys(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if opts.NoPortForwarding || !opts.NoSocketForwarding || opts.NoPty {
-				t.Errorf("expected pty and port-forwarding to override restrict, got no-port-forwarding=%t no-socket-forwarding=%t no-pty=%t",
-					opts.NoPortForwarding, opts.NoSocketForwarding, opts.NoPty)
+			if opts.NoPty || opts.NoPortForwarding || !opts.NoSocketForwarding {
+				t.Errorf("expected pty and port-forwarding to override restrict, got no-pty=%t no-port-forwarding=%t no-socket-forwarding=%t",
+					opts.NoPty, opts.NoPortForwarding, opts.NoSocketForwarding)
 			}
 		})
 	})
@@ -1422,6 +1422,87 @@ func TestAuthkeys(t *testing.T) {
 		})
 	})
 
+	t.Run("parse_timespec", func(t *testing.T) {
+		t.Run("valid", func(t *testing.T) {
+			tests := []struct {
+				name  string
+				input string
+				want  time.Time
+			}{
+				{name: "date_only", input: "20250101", want: time.Date(2025, 1, 1, 0, 0, 0, 0, time.Local)},
+				{name: "date_time_min", input: "202501011430", want: time.Date(2025, 1, 1, 14, 30, 0, 0, time.Local)},
+				{name: "date_time_sec", input: "20250101143045", want: time.Date(2025, 1, 1, 14, 30, 45, 0, time.Local)},
+				{name: "utc_date", input: "20250101Z", want: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
+				{name: "utc_datetime", input: "202501011430Z", want: time.Date(2025, 1, 1, 14, 30, 0, 0, time.UTC)},
+				{name: "utc_datetime_sec", input: "20250101143045Z", want: time.Date(2025, 1, 1, 14, 30, 45, 0, time.UTC)},
+				{name: "utc_lowercase_z", input: "20250101z", want: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					got, err := ParseTimespec(tt.input)
+					if err != nil {
+						t.Fatalf("unexpected error: %v", err)
+					}
+					if !got.Equal(tt.want) {
+						t.Errorf("got %v, want %v", got, tt.want)
+					}
+				})
+			}
+		})
+
+		t.Run("invalid", func(t *testing.T) {
+			tests := []struct {
+				name  string
+				input string
+				errSS string
+			}{
+				{name: "empty", input: "", errSS: "empty"},
+				{name: "wrong_length", input: "2025", errSS: "invalid timespec length"},
+				{name: "invalid_month_0", input: "20250001", errSS: "invalid month"},
+				{name: "invalid_month_13", input: "20251301", errSS: "invalid month"},
+				{name: "invalid_day_0", input: "20250100", errSS: "invalid day"},
+				{name: "invalid_day_32", input: "20250132", errSS: "invalid day"},
+				{name: "invalid_hour", input: "202501012400", errSS: "invalid hour"},
+				{name: "invalid_minute", input: "202501011260", errSS: "invalid minute"},
+				{name: "invalid_second", input: "20250101120060", errSS: "invalid second"},
+				{name: "nonexistent_date", input: "20250230", errSS: "does not exist"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					_, err := ParseTimespec(tt.input)
+					if err == nil {
+						t.Error("expected error, got nil")
+						return
+					}
+					if !strings.Contains(err.Error(), tt.errSS) {
+						t.Errorf("expected error containing %q, got %q", tt.errSS, err.Error())
+					}
+				})
+			}
+		})
+	})
+
+	t.Run("parse_from", func(t *testing.T) {
+		t.Run("valid", func(t *testing.T) {
+			from, err := ParseFrom("192.168.1.0/24")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if from != "192.168.1.0/24" {
+				t.Errorf("got %q, want %q", from, "192.168.1.0/24")
+			}
+		})
+
+		t.Run("empty", func(t *testing.T) {
+			_, err := ParseFrom("")
+			if err == nil {
+				t.Error("expected error, got nil")
+			}
+		})
+	})
+
 	t.Run("parse_environment", func(t *testing.T) {
 		t.Run("valid", func(t *testing.T) {
 			tests := []struct {
@@ -1476,87 +1557,6 @@ func TestAuthkeys(t *testing.T) {
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
 					_, err := ParseEnvironment(tt.input)
-					if err == nil {
-						t.Error("expected error, got nil")
-						return
-					}
-					if !strings.Contains(err.Error(), tt.errSS) {
-						t.Errorf("expected error containing %q, got %q", tt.errSS, err.Error())
-					}
-				})
-			}
-		})
-	})
-
-	t.Run("parse_from", func(t *testing.T) {
-		t.Run("valid", func(t *testing.T) {
-			from, err := ParseFrom("192.168.1.0/24")
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if from != "192.168.1.0/24" {
-				t.Errorf("got %q, want %q", from, "192.168.1.0/24")
-			}
-		})
-
-		t.Run("empty", func(t *testing.T) {
-			_, err := ParseFrom("")
-			if err == nil {
-				t.Error("expected error, got nil")
-			}
-		})
-	})
-
-	t.Run("parse_timespec", func(t *testing.T) {
-		t.Run("valid", func(t *testing.T) {
-			tests := []struct {
-				name  string
-				input string
-				want  time.Time
-			}{
-				{name: "date_only", input: "20250101", want: time.Date(2025, 1, 1, 0, 0, 0, 0, time.Local)},
-				{name: "date_time_min", input: "202501011430", want: time.Date(2025, 1, 1, 14, 30, 0, 0, time.Local)},
-				{name: "date_time_sec", input: "20250101143045", want: time.Date(2025, 1, 1, 14, 30, 45, 0, time.Local)},
-				{name: "utc_date", input: "20250101Z", want: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
-				{name: "utc_datetime", input: "202501011430Z", want: time.Date(2025, 1, 1, 14, 30, 0, 0, time.UTC)},
-				{name: "utc_datetime_sec", input: "20250101143045Z", want: time.Date(2025, 1, 1, 14, 30, 45, 0, time.UTC)},
-				{name: "utc_lowercase_z", input: "20250101z", want: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
-			}
-
-			for _, tt := range tests {
-				t.Run(tt.name, func(t *testing.T) {
-					got, err := ParseTimespec(tt.input)
-					if err != nil {
-						t.Fatalf("unexpected error: %v", err)
-					}
-					if !got.Equal(tt.want) {
-						t.Errorf("got %v, want %v", got, tt.want)
-					}
-				})
-			}
-		})
-
-		t.Run("invalid", func(t *testing.T) {
-			tests := []struct {
-				name  string
-				input string
-				errSS string
-			}{
-				{name: "empty", input: "", errSS: "empty"},
-				{name: "wrong_length", input: "2025", errSS: "invalid timespec length"},
-				{name: "invalid_month_0", input: "20250001", errSS: "invalid month"},
-				{name: "invalid_month_13", input: "20251301", errSS: "invalid month"},
-				{name: "invalid_day_0", input: "20250100", errSS: "invalid day"},
-				{name: "invalid_day_32", input: "20250132", errSS: "invalid day"},
-				{name: "invalid_hour", input: "202501012400", errSS: "invalid hour"},
-				{name: "invalid_minute", input: "202501011260", errSS: "invalid minute"},
-				{name: "invalid_second", input: "20250101120060", errSS: "invalid second"},
-				{name: "nonexistent_date", input: "20250230", errSS: "does not exist"},
-			}
-
-			for _, tt := range tests {
-				t.Run(tt.name, func(t *testing.T) {
-					_, err := ParseTimespec(tt.input)
 					if err == nil {
 						t.Error("expected error, got nil")
 						return

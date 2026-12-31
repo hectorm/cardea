@@ -36,15 +36,15 @@ type AuthorizedKeyOptions struct {
 	PermitListens       []PermitTCP            `json:"permit_listens"`
 	PermitSocketOpens   []PermitSocket         `json:"permit_socket_opens"`
 	PermitSocketListens []PermitSocket         `json:"permit_socket_listens"`
-	Environments        []Environment          `json:"environments"`
-	Froms               []string               `json:"froms"`
 	StartTime           *time.Time             `json:"start_time"`
 	ExpiryTime          *time.Time             `json:"expiry_time"`
 	TimeWindow          *timewindow.TimeWindow `json:"time_window"`
+	Froms               []string               `json:"froms"`
 	Command             string                 `json:"command"`
+	Environments        []Environment          `json:"environments"`
+	NoPty               bool                   `json:"no_pty"`
 	NoPortForwarding    bool                   `json:"no_port_forwarding"`
 	NoSocketForwarding  bool                   `json:"no_socket_forwarding"`
-	NoPty               bool                   `json:"no_pty"`
 	NoRecording         bool                   `json:"no_recording"`
 }
 
@@ -194,20 +194,6 @@ func ParseOptions(opts []string) (*AuthorizedKeyOptions, error) {
 				return nil, fmt.Errorf("invalid permitsocketlisten: %w", err)
 			}
 			authKeyOpts.PermitSocketListens = append(authKeyOpts.PermitSocketListens, permitsocketlisten)
-		case "environment":
-			environment, err := ParseEnvironment(val)
-			if err != nil {
-				return nil, fmt.Errorf("invalid environment: %w", err)
-			}
-			authKeyOpts.Environments = append(authKeyOpts.Environments, environment)
-		case "from":
-			for v := range strings.SplitSeq(val, ",") {
-				from, err := ParseFrom(v)
-				if err != nil {
-					return nil, fmt.Errorf("invalid from: %w", err)
-				}
-				authKeyOpts.Froms = append(authKeyOpts.Froms, from)
-			}
 		case "start-time":
 			t, err := ParseTimespec(val)
 			if err != nil {
@@ -234,28 +220,42 @@ func ParseOptions(opts []string) (*AuthorizedKeyOptions, error) {
 			} else {
 				authKeyOpts.TimeWindow = tw
 			}
+		case "from":
+			for v := range strings.SplitSeq(val, ",") {
+				from, err := ParseFrom(v)
+				if err != nil {
+					return nil, fmt.Errorf("invalid from: %w", err)
+				}
+				authKeyOpts.Froms = append(authKeyOpts.Froms, from)
+			}
 		case "command":
 			authKeyOpts.Command = val
-		case "port-forwarding":
-			authKeyOpts.NoPortForwarding = false
-		case "no-port-forwarding":
-			authKeyOpts.NoPortForwarding = true
-		case "socket-forwarding":
-			authKeyOpts.NoSocketForwarding = false
-		case "no-socket-forwarding":
-			authKeyOpts.NoSocketForwarding = true
-		case "pty":
-			authKeyOpts.NoPty = false
+		case "environment":
+			environment, err := ParseEnvironment(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid environment: %w", err)
+			}
+			authKeyOpts.Environments = append(authKeyOpts.Environments, environment)
 		case "no-pty":
 			authKeyOpts.NoPty = true
+		case "pty":
+			authKeyOpts.NoPty = false
+		case "no-port-forwarding":
+			authKeyOpts.NoPortForwarding = true
+		case "port-forwarding":
+			authKeyOpts.NoPortForwarding = false
+		case "no-socket-forwarding":
+			authKeyOpts.NoSocketForwarding = true
+		case "socket-forwarding":
+			authKeyOpts.NoSocketForwarding = false
 		case "restrict":
+			authKeyOpts.NoPty = true
 			authKeyOpts.NoPortForwarding = true
 			authKeyOpts.NoSocketForwarding = true
-			authKeyOpts.NoPty = true
-		case "recording":
-			authKeyOpts.NoRecording = false
 		case "no-recording":
 			authKeyOpts.NoRecording = true
+		case "recording":
+			authKeyOpts.NoRecording = false
 		default:
 			return nil, fmt.Errorf("unknown option: %s", name)
 		}
@@ -398,47 +398,6 @@ func ParsePermitSocket(s string) (PermitSocket, error) {
 	return PermitSocket{Path: s}, nil
 }
 
-func ParseEnvironment(s string) (Environment, error) {
-	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
-		pattern := s[1:]
-		if pattern == "" {
-			return Environment{}, fmt.Errorf("empty pattern")
-		}
-		for _, c := range pattern {
-			if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '*' || c == '?' || c == '[' || c == ']') {
-				return Environment{}, fmt.Errorf("pattern %q contains disallowed characters", pattern)
-			}
-		}
-		if _, err := path.Match(pattern, ""); err != nil {
-			return Environment{}, fmt.Errorf("pattern %q is malformed: %w", pattern, err)
-		}
-		return Environment{Sign: string(s[0]), Name: pattern}, nil
-	}
-
-	i := strings.IndexByte(s, '=')
-	if i < 1 {
-		return Environment{}, fmt.Errorf("expected NAME=value, got %s", s)
-	}
-
-	name := s[:i]
-	for _, c := range name {
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
-			return Environment{}, fmt.Errorf("variable name %q contains disallowed characters", name)
-		}
-	}
-
-	return Environment{Name: name, Value: s[i+1:]}, nil
-}
-
-func ParseFrom(s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", fmt.Errorf("empty value")
-	}
-
-	return s, nil
-}
-
 func ParseTimespec(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -508,4 +467,45 @@ func ParseTimespec(s string) (time.Time, error) {
 	}
 
 	return t, nil
+}
+
+func ParseFrom(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", fmt.Errorf("empty value")
+	}
+
+	return s, nil
+}
+
+func ParseEnvironment(s string) (Environment, error) {
+	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
+		pattern := s[1:]
+		if pattern == "" {
+			return Environment{}, fmt.Errorf("empty pattern")
+		}
+		for _, c := range pattern {
+			if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '*' || c == '?' || c == '[' || c == ']') {
+				return Environment{}, fmt.Errorf("pattern %q contains disallowed characters", pattern)
+			}
+		}
+		if _, err := path.Match(pattern, ""); err != nil {
+			return Environment{}, fmt.Errorf("pattern %q is malformed: %w", pattern, err)
+		}
+		return Environment{Sign: string(s[0]), Name: pattern}, nil
+	}
+
+	i := strings.IndexByte(s, '=')
+	if i < 1 {
+		return Environment{}, fmt.Errorf("expected NAME=value, got %s", s)
+	}
+
+	name := s[:i]
+	for _, c := range name {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return Environment{}, fmt.Errorf("variable name %q contains disallowed characters", name)
+		}
+	}
+
+	return Environment{Name: name, Value: s[i+1:]}, nil
 }
