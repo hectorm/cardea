@@ -40,8 +40,9 @@ import (
 )
 
 const (
-	sshConnTimeout = 10 * time.Second
-	sftpCommand    = "internal-sftp"
+	frontendLoginTimeout  = 120 * time.Second
+	backendConnectTimeout = 10 * time.Second
+	sftpCommand           = "internal-sftp"
 )
 
 var (
@@ -252,7 +253,6 @@ func NewServer(cfg *config.Config, opts ...Option) (_ *Server, err error) {
 		Ciphers:         clientAlgos.Ciphers,
 		MACs:            clientAlgos.MACs,
 		HostKeyCallback: srv.hostKeyCallback,
-		Timeout:         sshConnTimeout,
 	}
 
 	// #nosec G118 - Cancel is called in Server.Stop()
@@ -1334,7 +1334,7 @@ func (srv *Server) relayChannels(ch1, ch2 ssh.Channel, activeMetric *atomic.Int6
 
 func (srv *Server) newFrontendConnection(tcpConn net.Conn) (*ssh.ServerConn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
 	// Set a read deadline for the initial handshake to mitigate slowloris attacks
-	_ = tcpConn.SetReadDeadline(time.Now().Add(sshConnTimeout))
+	_ = tcpConn.SetReadDeadline(time.Now().Add(frontendLoginTimeout))
 	defer func() { _ = tcpConn.SetReadDeadline(time.Time{}) }()
 
 	// Set TCP_NODELAY to disable Nagle's algorithm for low-latency connections
@@ -1362,7 +1362,7 @@ func (srv *Server) newBackendConnection(permitconnect authkeys.PermitConnect) (*
 	user, host, port := permitconnect.User, permitconnect.Host, permitconnect.Port
 	addr := net.JoinHostPort(host, port)
 
-	dialer := &net.Dialer{Timeout: sshConnTimeout}
+	dialer := &net.Dialer{Timeout: backendConnectTimeout}
 	tcpConn, err := dialer.Dial("tcp", addr)
 	if err != nil {
 		switch {
@@ -1377,7 +1377,7 @@ func (srv *Server) newBackendConnection(permitconnect authkeys.PermitConnect) (*
 	}
 
 	// Set a read deadline for the initial handshake to mitigate slowloris attacks
-	_ = tcpConn.SetReadDeadline(time.Now().Add(sshConnTimeout))
+	_ = tcpConn.SetReadDeadline(time.Now().Add(backendConnectTimeout))
 	defer func() { _ = tcpConn.SetReadDeadline(time.Time{}) }()
 
 	// Set TCP_NODELAY to disable Nagle's algorithm for low-latency connections
