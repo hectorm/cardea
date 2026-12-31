@@ -22,7 +22,7 @@ func TestAsciicastV3Recorder(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to create gzip reader: %v", err)
 		}
-		content, err := io.ReadAll(reader)
+		content, err := io.ReadAll(reader) // #nosec G110
 		if err != nil {
 			t.Fatalf("failed to read recording: %v", err)
 		}

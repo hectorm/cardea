@@ -469,7 +469,7 @@ func readGzipFile(path string) ([]byte, error) {
 	}
 	defer func() { _ = reader.Close() }()
 
-	return io.ReadAll(reader)
+	return io.ReadAll(reader) // #nosec G110
 }
 
 func TestBastionSSHServer(t *testing.T) {
