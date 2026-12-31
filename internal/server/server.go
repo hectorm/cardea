@@ -715,12 +715,12 @@ func (srv *Server) handleSession(
 		}
 	}
 
-	go func() {
+	forwardInput := func() {
 		defer func() { _ = backendChannel.CloseWrite() }()
 		buf := bufferPool.Get()
 		defer bufferPool.Put(buf)
 		_, _ = io.CopyBuffer(backendChannel, frontendChannel, buf.([]byte))
-	}()
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -747,7 +747,7 @@ func (srv *Server) handleSession(
 	}()
 
 	go func() {
-		if err := srv.handleRequests(backendChannel, authConn.pubKeyOpts, requests, asciicastRec, asciicastHeader); err != nil {
+		if err := srv.handleRequests(backendChannel, authConn.pubKeyOpts, requests, forwardInput, asciicastRec, asciicastHeader); err != nil {
 			slog.Error("failed to handle request", "error", err)
 		}
 		_ = backendChannel.Close()
@@ -777,10 +777,11 @@ func (srv *Server) handleSession(
 }
 
 func (srv *Server) handleRequests(
-	backendChannel ssh.Channel, authKeyOpts *authkeys.AuthorizedKeyOptions, requests <-chan *ssh.Request,
+	backendChannel ssh.Channel, authKeyOpts *authkeys.AuthorizedKeyOptions, requests <-chan *ssh.Request, forwardInput func(),
 	asciicastRec *recorder.AsciicastV3Recorder, asciicastHeader *recorder.AsciicastV3Header,
 ) error {
 	ptyRequested := false
+	commandStarted := false
 	for req := range requests {
 		ok := false
 		switch req.Type {
@@ -968,6 +969,10 @@ func (srv *Server) handleRequests(
 		}
 		if req.WantReply {
 			_ = req.Reply(ok, nil)
+		}
+		if ok && !commandStarted && (req.Type == "exec" || req.Type == "shell" || req.Type == "subsystem") {
+			commandStarted = true
+			go forwardInput()
 		}
 	}
 

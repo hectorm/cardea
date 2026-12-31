@@ -2411,6 +2411,88 @@ func TestBastionSSHServer(t *testing.T) {
 		}
 	})
 
+	t.Run("stdin", func(t *testing.T) {
+		mockSrv, err := setupMockServer(t, mock.WithSessionCallback(func(channel ssh.Channel, req *ssh.Request) bool {
+			if _, err := readUntil(50*time.Millisecond, channel, "test", 4); err == nil {
+				t.Errorf("expected stdin after the reply to the %s request, but got it before", req.Type)
+			}
+			_ = req.Reply(true, nil)
+
+			_, _ = io.Copy(io.Discard, channel)
+			_ = channel.Close()
+			return true
+		}))
+		if err != nil {
+			t.Errorf("failed to setup mock server: %v", err)
+			return
+		}
+		mockAddr := mockSrv.Address()
+		mockAuthorizedKeyStr := marshalAuthorizedKey(mockSrv.Signer().PublicKey())
+
+		cli, cliPublicKey, err := setupClient(t)
+		if err != nil {
+			t.Errorf("failed to setup client: %v", err)
+			return
+		}
+		cli.User = fmt.Sprintf("alice@%s", mockAddr)
+		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
+
+		bastionSrv, err := setupBastionServer(t,
+			fmt.Sprintf(`permitconnect="alice@%s" %s`, mockAddr, cliAuthorizedKeyStr),
+			fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
+		)
+		if err != nil {
+			t.Errorf("failed to setup bastion server: %v", err)
+			return
+		}
+
+		bastionConn, err := connectToServer(t, cli, bastionSrv)
+		if err != nil {
+			t.Errorf("failed to connect to server: %v", err)
+			return
+		}
+
+		tests := []struct {
+			req     string
+			payload []byte
+		}{
+			{req: "exec", payload: ssh.Marshal(struct{ Command string }{"cat"})},
+			{req: "shell"},
+			{req: "subsystem", payload: ssh.Marshal(struct{ Subsystem string }{"sftp"})},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.req, func(t *testing.T) {
+				channel, requests, err := bastionConn.OpenChannel("session", nil)
+				if err != nil {
+					t.Errorf("failed to open channel: %v", err)
+					return
+				}
+				defer func() { _ = channel.Close() }()
+
+				if _, err := channel.SendRequest(tt.req, false, tt.payload); err != nil {
+					t.Errorf("failed to send request: %v", err)
+					return
+				}
+				if _, err := channel.Write([]byte("test")); err != nil {
+					t.Errorf("failed to write data: %v", err)
+					return
+				}
+				if err := channel.CloseWrite(); err != nil {
+					t.Errorf("failed to close stdin: %v", err)
+					return
+				}
+
+				select {
+				case <-requests:
+				case <-time.After(1 * time.Second):
+					t.Error("session did not close within timeout")
+					return
+				}
+			})
+		}
+	})
+
 	t.Run("sftp_subsystem", func(t *testing.T) {
 		cli, cliPublicKey, err := setupClient(t)
 		if err != nil {

@@ -28,6 +28,7 @@ type Server struct {
 	publicKeyCallback     func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error)
 	connectionCallback    func(conn ssh.Conn)
 	globalRequestCallback func(conn ssh.Conn, req *ssh.Request) bool
+	sessionCallback       func(channel ssh.Channel, req *ssh.Request) bool
 	listener              net.Listener
 	connMap               sync.Map
 	unixListeners         sync.Map
@@ -108,6 +109,13 @@ func WithConnectionCallback(callback func(conn ssh.Conn)) Option {
 func WithGlobalRequestCallback(callback func(conn ssh.Conn, req *ssh.Request) bool) Option {
 	return func(srv *Server) error {
 		srv.globalRequestCallback = callback
+		return nil
+	}
+}
+
+func WithSessionCallback(callback func(channel ssh.Channel, req *ssh.Request) bool) Option {
+	return func(srv *Server) error {
+		srv.sessionCallback = callback
 		return nil
 	}
 }
@@ -317,6 +325,9 @@ func (srv *Server) handleSession(newChannel ssh.NewChannel) error {
 	environ := NewEnviron()
 
 	for req := range requests {
+		if srv.sessionCallback != nil && srv.sessionCallback(channel, req) {
+			continue
+		}
 		ok := false
 		switch req.Type {
 		case "pty-req":
