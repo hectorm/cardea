@@ -2417,8 +2417,6 @@ func TestBastionSSHServer(t *testing.T) {
 				t.Errorf("expected stdin after the reply to the %s request, but got it before", req.Type)
 			}
 			_ = req.Reply(true, nil)
-
-			_, _ = io.Copy(io.Discard, channel)
 			_ = channel.Close()
 			return true
 		}))
