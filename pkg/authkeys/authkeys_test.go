@@ -2,6 +2,7 @@ package authkeys
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -440,6 +441,43 @@ func TestAuthkeys(t *testing.T) {
 					},
 				},
 				{
+					name:    "pipe_key_options",
+					content: fmt.Sprintf(`permitconnect="*@pipe-options.example.com:22",totp="carol",command="echo \"a, b\"",no-pty totp="alice",pty %s alice | totp="bob",command="echo | # ," %s bob | %s carol`, aliceKeyAuth, bobKeyAuth, carolKeyAuth),
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-options.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, TOTP: "alice", Command: `echo "a, b"`}, Comment: "alice"}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-options.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, TOTP: "bob", Command: "echo | # ,", NoPty: true}, Comment: "bob"}},
+						carolKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-options.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, TOTP: "carol", Command: `echo "a, b"`, NoPty: true}, Comment: "carol"}},
+					},
+				},
+				{
+					name:    "pipe_key_options_with_permitconnect",
+					content: fmt.Sprintf(`no-pty permitconnect="*@pipe-alice.example.com:22" %s | permitconnect="*@pipe-bob.example.com:22" %s`, aliceKeyAuth, bobKeyAuth),
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-alice.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, NoPty: true}}},
+						bobKeyMarshal:   {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-bob.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, NoPty: true}}},
+					},
+				},
+				{
+					name: "pipe_key_options_in_macros",
+					content: fmt.Sprintf(`
+					#define ALICE_KEY totp="alice" %s
+					#define BOB_KEY totp="bob" %s
+					#define OPTIONS_TEAM ALICE_KEY | BOB_KEY
+					permitconnect="*@pipe-options1.example.com:22" OPTIONS_TEAM
+					permitconnect="*@pipe-options2.example.com:22" OPTIONS_TEAM
+					`, aliceKeyAuth, bobKeyAuth),
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-options1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, TOTP: "alice"}},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-options2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, TOTP: "alice"}},
+						},
+						bobKeyMarshal: {
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-options1.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, TOTP: "bob"}},
+							{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "pipe-options2.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, TOTP: "bob"}},
+						},
+					},
+				},
+				{
 					name: "inline_comment_on_define_key",
 					content: fmt.Sprintf(`
 					#define INLINE_KEY %s # This is an inline comment
@@ -541,6 +579,13 @@ func TestAuthkeys(t *testing.T) {
 					},
 				},
 				{
+					name:    "option_separators",
+					content: fmt.Sprintf(",permitconnect=\"*@option-separators.example.com:22\",,no-pty,\t%s", aliceKeyAuth),
+					want: map[string][]AuthorizedKey{
+						aliceKeyMarshal: {{AuthorizedKeyOptions: &AuthorizedKeyOptions{PermitConnects: []PermitConnect{{User: "*", Host: "option-separators.example.com", Port: "22"}}, PermitOpens: defaultPermitOpens, NoPty: true}}},
+					},
+				},
+				{
 					name:    "key_comment",
 					content: fmt.Sprintf(`permitconnect="*@comment.example.com:22" %s alice@laptop`, aliceKeyAuth),
 					want: map[string][]AuthorizedKey{
@@ -569,6 +614,7 @@ func TestAuthkeys(t *testing.T) {
 					expiry-time="20060101Z",expiry-time="20060102Z",\
 					time-window="dow:mon-thu hour:8-17 tz:Europe/Madrid",time-window="dow:fri hour:8-14 tz:Europe/Madrid",\
 					from="10.0.0.0/8",from="172.16.0.0/12",\
+					totp="first",totp="last",\
 					command="first",command="last",\
 					environment="FOO=bar",environment="BAZ=quux",\
 					no-pty,pty,\
@@ -591,6 +637,7 @@ func TestAuthkeys(t *testing.T) {
 								return tw
 							}(),
 							Froms:        []string{"10.0.0.0/8", "172.16.0.0/12"},
+							TOTP:         "last",
 							Command:      "last",
 							Environments: []Environment{{Name: "FOO", Value: "bar"}, {Name: "BAZ", Value: "quux"}},
 						}}},
@@ -722,6 +769,10 @@ func TestAuthkeys(t *testing.T) {
 									return
 								}
 							}
+							if opts.TOTP != expectedOpts.TOTP {
+								t.Errorf("expected totp %q for key, got %q", expectedOpts.TOTP, opts.TOTP)
+								return
+							}
 							if opts.Command != expectedOpts.Command {
 								t.Errorf("expected command %q for key, got %q", expectedOpts.Command, opts.Command)
 								return
@@ -757,6 +808,39 @@ func TestAuthkeys(t *testing.T) {
 								return
 							}
 						}
+					}
+				})
+			}
+		})
+
+		t.Run("key_options", func(t *testing.T) {
+			lists := func(n int) string {
+				return fmt.Sprintf(`permitconnect="*@%[1]d:22",permitopen="*:%[1]d",permitlisten="*:%[1]d",permitsocketopen="/%[1]d",permitsocketlisten="/%[1]d",time-window="hour:%[1]d",from="10.0.0.%[1]d",environment="A=%[1]d"`, n)
+			}
+			tests := []struct {
+				name  string
+				rule  string
+				alice string
+				bob   string
+			}{
+				{name: "lists", rule: lists(1) + "," + lists(2) + "," + lists(3), alice: lists(4), bob: lists(5)},
+				{name: "default_permitopen", rule: `permitconnect="*@*:22"`, alice: `no-pty`, bob: `permitopen="*:1"`},
+				{name: "times", rule: `permitconnect="*@*:22",start-time="20200101",expiry-time="20980101"`, alice: `start-time="20210101",expiry-time="20970101"`, bob: `start-time="20190101",expiry-time="20990101"`},
+				{name: "last_one", rule: `permitconnect="*@*:22",totp="a",command="a",no-pty`, alice: `totp="b",command="b",pty`, bob: `command="c"`},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					got, _, err := ParseFile(fmt.Appendf(nil, "%s %s %s | %s | %s %s", tt.rule, tt.alice, aliceKeyAuth, carolKeyAuth, tt.bob, bobKeyAuth))
+					if err != nil {
+						t.Fatalf("unexpected error: %v", err)
+					}
+					want, _, err := ParseFile(fmt.Appendf(nil, "%[1]s,%[2]s %[3]s\n%[1]s %[4]s\n%[1]s,%[5]s %[6]s", tt.rule, tt.alice, aliceKeyAuth, carolKeyAuth, tt.bob, bobKeyAuth))
+					if err != nil {
+						t.Fatalf("unexpected error: %v", err)
+					}
+					if len(want) != 3 || !reflect.DeepEqual(got, want) {
+						t.Error("expected the same options as in a rule for each key")
 					}
 				})
 			}
@@ -878,6 +962,9 @@ func TestAuthkeys(t *testing.T) {
 				{name: "time_window_empty_range_component", content: fmt.Sprintf(`permitconnect="*@example.com:22",time-window="hour:1//5" %s`, aliceKeyAuth)},
 				// Invalid from
 				{name: "from_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",from="" %s`, aliceKeyAuth)},
+				// Invalid totp
+				{name: "totp_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",totp="" %s`, aliceKeyAuth)},
+				{name: "totp_missing_value", content: fmt.Sprintf(`permitconnect="*@example.com:22",totp %s`, aliceKeyAuth)},
 				// Invalid environment
 				{name: "environment_empty", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="" %s`, aliceKeyAuth)},
 				{name: "environment_missing_equals", content: fmt.Sprintf(`permitconnect="*@example.com:22",environment="NOEQUALS" %s`, aliceKeyAuth)},
@@ -896,7 +983,12 @@ func TestAuthkeys(t *testing.T) {
 				{name: "line_continuation_at_eof_without_key", content: `permitconnect="*@example.com:22" \`},
 				// Pipe edge cases
 				{name: "pipe_without_options", content: fmt.Sprintf(`%s | %s`, aliceKeyAuth, bobKeyAuth)},
-				{name: "options_on_non_first_pipe_segment", content: fmt.Sprintf(`permitconnect="*@example.com:22" %s | permitconnect="*@other.com:22" %s`, aliceKeyAuth, bobKeyAuth)},
+				{name: "missing_permitconnect_on_pipe_segment", content: fmt.Sprintf(`no-pty permitconnect="*@example.com:22" %s | %s`, aliceKeyAuth, bobKeyAuth)},
+				{name: "invalid_option_on_pipe_segment", content: fmt.Sprintf(`permitconnect="*@example.com:22" %s | invalid %s`, aliceKeyAuth, bobKeyAuth)},
+				{name: "space_between_options_on_first_pipe_segment", content: fmt.Sprintf(`permitconnect="*@example.com:22" no-pty no-recording %s | %s`, aliceKeyAuth, bobKeyAuth)},
+				{name: "space_between_options_on_non_first_pipe_segment", content: fmt.Sprintf(`permitconnect="*@example.com:22" %s | no-pty no-recording %s`, aliceKeyAuth, bobKeyAuth)},
+				{name: "comma_and_space_between_options", content: fmt.Sprintf(`permitconnect="*@example.com:22", no-pty %s | %s`, aliceKeyAuth, bobKeyAuth)},
+				{name: "space_and_comma_between_options", content: fmt.Sprintf(`permitconnect="*@example.com:22" ,no-pty %s | %s`, aliceKeyAuth, bobKeyAuth)},
 				{name: "invalid_key_in_pipe_segment", content: fmt.Sprintf(`permitconnect="*@example.com:22" %s | invalid`, aliceKeyAuth)},
 				{name: "invalid_key_in_middle_pipe_segment", content: fmt.Sprintf(`permitconnect="*@example.com:22" %s | invalid | %s`, aliceKeyAuth, bobKeyAuth)},
 				// Macro edge cases
@@ -1019,37 +1111,6 @@ func TestAuthkeys(t *testing.T) {
 		})
 	})
 
-	t.Run("parse_line", func(t *testing.T) {
-		t.Run("valid", func(t *testing.T) {
-			line := []byte(`permitconnect="*@example.com:22" ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw== alice`)
-			opts, pubKey, err := ParseLine(line)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if pubKey == nil {
-				t.Fatal("expected public key, got nil")
-			}
-			if len(opts.PermitConnects) != 1 {
-				t.Errorf("expected 1 PermitConnect, got %d", len(opts.PermitConnects))
-			}
-			if opts.Comment != "alice" {
-				t.Errorf("Comment = %q, want %q", opts.Comment, "alice")
-			}
-		})
-
-		t.Run("missing_options", func(t *testing.T) {
-			line := []byte(`ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw== alice`)
-			_, _, err := ParseLine(line)
-			if err == nil {
-				t.Error("expected error, got nil")
-				return
-			}
-			if !strings.Contains(err.Error(), "missing options") {
-				t.Errorf("expected error containing %q, got %q", "missing options", err.Error())
-			}
-		})
-	})
-
 	t.Run("parse_key", func(t *testing.T) {
 		t.Run("valid", func(t *testing.T) {
 			line := []byte(`permitconnect="*@example.com:22" ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAnMhUkQvtu5cPmzh2SDAWbxiNWOBTXkEK5A85g8dRIf8zUUKhtoD8+btUl0CAXv9sw== alice`)
@@ -1091,29 +1152,8 @@ func TestAuthkeys(t *testing.T) {
 	})
 
 	t.Run("parse_options", func(t *testing.T) {
-		t.Run("missing_permitconnect", func(t *testing.T) {
-			_, err := ParseOptions([]string{`command="ls"`})
-			if err == nil {
-				t.Error("expected error, got nil")
-				return
-			}
-			if !strings.Contains(err.Error(), "permitconnect") {
-				t.Errorf("expected error about permitconnect, got %q", err.Error())
-			}
-		})
-
-		t.Run("default_permit_opens", func(t *testing.T) {
-			opts, err := ParseOptions([]string{`permitconnect="*@example.com:22"`})
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if len(opts.PermitOpens) != 3 {
-				t.Errorf("expected 3 default PermitOpens, got %d", len(opts.PermitOpens))
-			}
-		})
-
 		t.Run("malformed_option", func(t *testing.T) {
-			_, err := ParseOptions([]string{`command=unquoted`})
+			_, err := parseOptions(&AuthorizedKeyOptions{}, []string{`command=unquoted`})
 			if err == nil {
 				t.Error("expected error, got nil")
 				return
@@ -1124,7 +1164,7 @@ func TestAuthkeys(t *testing.T) {
 		})
 
 		t.Run("unknown_option", func(t *testing.T) {
-			_, err := ParseOptions([]string{`permitconnect="*@example.com:22"`, `unknown`})
+			_, err := parseOptions(&AuthorizedKeyOptions{}, []string{`permitconnect="*@example.com:22"`, `unknown`})
 			if err == nil {
 				t.Error("expected error, got nil")
 				return
@@ -1135,7 +1175,7 @@ func TestAuthkeys(t *testing.T) {
 		})
 
 		t.Run("restrict", func(t *testing.T) {
-			opts, err := ParseOptions([]string{"restrict", `permitconnect="*@example.com:22"`})
+			opts, err := parseOptions(&AuthorizedKeyOptions{}, []string{"restrict", `permitconnect="*@example.com:22"`})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1146,7 +1186,7 @@ func TestAuthkeys(t *testing.T) {
 		})
 
 		t.Run("restrict_with_overrides", func(t *testing.T) {
-			opts, err := ParseOptions([]string{"restrict", "pty", "port-forwarding", `permitconnect="*@example.com:22"`})
+			opts, err := parseOptions(&AuthorizedKeyOptions{}, []string{"restrict", "pty", "port-forwarding", `permitconnect="*@example.com:22"`})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1499,6 +1539,59 @@ func TestAuthkeys(t *testing.T) {
 			_, err := ParseFrom("")
 			if err == nil {
 				t.Error("expected error, got nil")
+			}
+		})
+	})
+
+	t.Run("parse_totp", func(t *testing.T) {
+		t.Run("valid", func(t *testing.T) {
+			tests := []struct {
+				name  string
+				input string
+				want  string
+			}{
+				{name: "all_characters", input: "Alice.B_c-1@example.com", want: "Alice.B_c-1@example.com"},
+				{name: "max_length", input: strings.Repeat("a", MaxTOTPLength), want: strings.Repeat("a", MaxTOTPLength)},
+				{name: "whitespace_trimmed", input: " alice ", want: "alice"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					id, err := ParseTOTP(tt.input)
+					if err != nil {
+						t.Fatalf("unexpected error: %v", err)
+					}
+					if id != tt.want {
+						t.Errorf("got %q, want %q", id, tt.want)
+					}
+				})
+			}
+		})
+
+		t.Run("invalid", func(t *testing.T) {
+			tests := []struct {
+				name  string
+				input string
+				errSS string
+			}{
+				{name: "empty", input: "", errSS: "empty value"},
+				{name: "too_long", input: strings.Repeat("a", MaxTOTPLength+1), errSS: "maximum length"},
+				{name: "space", input: "al ice", errSS: "disallowed"},
+				{name: "colon", input: "alice:1", errSS: "disallowed"},
+				{name: "non_ascii", input: "\u00e1lice", errSS: "disallowed"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					_, err := ParseTOTP(tt.input)
+					if err == nil {
+						t.Error("expected error, got nil")
+						return
+					}
+					if !strings.Contains(err.Error(), tt.errSS) {
+						t.Errorf("expected error containing %q, got %q", tt.errSS, err.Error())
+					}
+				})
 			}
 		})
 	})

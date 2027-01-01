@@ -129,6 +129,12 @@ Download from the [releases page](https://github.com/hectorm/cardea/releases). B
       authorization value for the keys (env CARDEA_TPM_KEY_AUTH)
 -tpm-key-auth-file string
       path to the file containing the key authorization (env CARDEA_TPM_KEY_AUTH_FILE)
+-totp-key string
+      key to derive the TOTP secrets from, as version:algorithm:digits:period:key (env CARDEA_TOTP_KEY)
+-totp-key-file string
+      path to the file containing the TOTP key (env CARDEA_TOTP_KEY_FILE)
+-totp-uri string
+      print the TOTP enrollment URI for the given ID and exit
 -authorized-keys-file string
       path to the authorized keys file (env CARDEA_AUTHORIZED_KEYS_FILE) (default "/etc/cardea/authorized_keys")
 -known-hosts-file string
@@ -230,6 +236,10 @@ permitconnect="user1@host1:port1,user2@host2:port2",permitopen="host1:port1,host
   - Supports glob patterns and CIDR blocks for hosts.
   - Supports negation with `!` prefix (patterns are evaluated in order, negation overrides previous matches).
   - **Example:** `from="10.0.0.0/8,!10.0.1.1"`.
+- **`totp`**: require a code from the authenticator app with the given ID (see [TOTP](#totp)).
+  - **Format:** up to 64 characters from `[A-Za-z0-9._@-]`.
+  - If no TOTP key is configured, access is denied.
+  - **Example:** `totp="alice"`.
 - **`command`**: force execution of a specific command.
   - **Example:** `command="nologin"`.
 - **`environment`**: controls environment variables on the backend session (can be specified multiple times). Three forms are supported:
@@ -258,6 +268,7 @@ The format supports comments, directives, line continuation, and pipe expansion:
 - **`#`**: comment (at line start or end of line).
 - **`\`**: joins the next line (must immediately precede the newline).
 - **`|`**: allows multiple keys to share the same options (e.g., `permitconnect="..." KEY1 | KEY2 | KEY3`).
+  - Options after a space only apply to the next key (e.g., `permitconnect="..." totp="alice" KEY1 | totp="bob" KEY2`).
 
 **Directives:**
 
@@ -374,6 +385,26 @@ cardea --key-strategy=tpm --tpm-parent-handle=0x81000001 # --tpm-parent-auth-fil
 # To remove the persistent handle (if needed)
 tpm2_evictcontrol -C o -c 0x81000001
 ```
+
+## TOTP
+
+Cardea supports TOTP ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)) as a second factor for keys with the `totp` option.
+The secret of each ID is derived from the TOTP key, so anyone with that key can generate codes for every ID.
+
+```sh
+# Create the TOTP key as version:algorithm:digits:period:key
+(umask 077 && (printf 'v1:sha1:6:30:' && openssl rand -hex 32) > ./totp_key)
+
+# Print the URI to add an ID to an authenticator app
+cardea --totp-key-file=./totp_key --totp-uri=alice # | qrencode -t ansiutf8
+
+# Use with Cardea
+cardea --totp-key-file=./totp_key
+```
+
+- Each connection needs a new code. With `ControlMaster`, sessions to the same target share one connection.
+- After 30 wrong codes, the ID is locked. It recovers one attempt every 2 hours, or all of them after a restart.
+- An ID always has the same secret. If it is compromised, use a new ID.
 
 ## License
 

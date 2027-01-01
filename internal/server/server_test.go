@@ -496,6 +496,15 @@ func TestBastionSSHServer(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid_totp_key", func(t *testing.T) {
+		if _, err := setupBastionServer(t, "", "", func(srv *Server) error {
+			srv.config.TOTPKey = "invalid"
+			return nil
+		}); err == nil {
+			t.Error("expected invalid totp key to fail")
+		}
+	})
+
 	t.Run("permitconnect", func(t *testing.T) {
 		cli, cliPublicKey, err := setupClient(t)
 		if err != nil {
@@ -948,6 +957,101 @@ func TestBastionSSHServer(t *testing.T) {
 					if err == nil {
 						t.Error("expected connection to fail, but it succeeded")
 					}
+				}
+			})
+		}
+	})
+
+	t.Run("totp", func(t *testing.T) {
+		cli, cliPublicKey, err := setupClient(t)
+		if err != nil {
+			t.Errorf("failed to setup client: %v", err)
+			return
+		}
+		cli.User = fmt.Sprintf("alice@%s", mockAddr)
+		cliAuthorizedKeyStr := marshalAuthorizedKey(cliPublicKey)
+
+		type connection struct {
+			codes []string
+			ok    bool
+		}
+		tests := []struct {
+			name        string
+			totpKey     string
+			connections []connection
+			allowed     uint64
+			denied      uint64
+		}{
+			{name: "missing_totp_key", connections: []connection{{codes: []string{totpTestCode}}}, denied: 1},
+			{name: "missing_code", totpKey: totpTestKey, connections: []connection{{}}},
+			{name: "wrong_code", totpKey: totpTestKey, connections: []connection{{codes: []string{"", totpWrongCode, totpTestCode}, ok: true}}, allowed: 1, denied: 2},
+			{name: "used_code", totpKey: totpTestKey, connections: []connection{{codes: []string{totpTestCode}, ok: true}, {codes: []string{totpTestCode}}, {codes: []string{totpTestNextCode}, ok: true}, {codes: []string{totpTestCode}}}, allowed: 2, denied: 2},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				bastionSrv, err := setupBastionServer(t,
+					fmt.Sprintf("totp=\"alice\",permitconnect=\"alice@*:*\" %[1]s\npermitconnect=\"alice@*:*\" %[1]s", cliAuthorizedKeyStr),
+					fmt.Sprintf("%s %s", mockAddr, mockAuthorizedKeyStr),
+					func(srv *Server) error {
+						srv.config.TOTPKey = tt.totpKey
+						return nil
+					},
+				)
+				if err != nil {
+					t.Errorf("failed to setup bastion server: %v", err)
+					return
+				}
+				metrics := bastionSrv.Metrics()
+
+				for _, conn := range tt.connections {
+					codes := conn.codes
+					cliTOTP := *cli
+					cliTOTP.Auth = append(cliTOTP.Auth, ssh.RetryableAuthMethod(ssh.KeyboardInteractive(
+						func(_, _ string, questions []string, echos []bool) ([]string, error) {
+							if !slices.Equal(questions, []string{"TOTP code: "}) || !slices.Equal(echos, []bool{false}) {
+								t.Errorf("unexpected challenge: questions %q, echos %t", questions, echos)
+							}
+							if len(codes) == 0 {
+								return nil, fmt.Errorf("no more codes")
+							}
+							answers := codes[:1]
+							codes = codes[1:]
+							return answers, nil
+						},
+					), 0))
+
+					bastionConn, err := connectToServer(t, &cliTOTP, bastionSrv)
+					if !conn.ok {
+						if err == nil {
+							t.Error("expected connection to fail, but it succeeded")
+							return
+						}
+						continue
+					}
+					if err != nil {
+						t.Errorf("expected connection to succeed, but it failed: %v", err)
+						return
+					}
+
+					session, err := bastionConn.NewSession()
+					if err != nil {
+						t.Errorf("failed to create session: %v", err)
+						return
+					}
+					defer func() { _ = session.Close() }()
+
+					if err := session.Run("exit 0"); err != nil {
+						t.Errorf("failed to execute command: %v", err)
+						return
+					}
+				}
+
+				if count := metrics.AuthSuccessesTotal.Load(); count != tt.allowed {
+					t.Errorf("expected cardea_auth_successes_total %d, got %d", tt.allowed, count)
+				}
+				if count := metrics.AuthFailuresDeniedTOTPTotal.Load(); count != tt.denied {
+					t.Errorf("expected cardea_auth_failures_total{reason=\"denied_totp\"} %d, got %d", tt.denied, count)
 				}
 			})
 		}
@@ -4860,6 +4964,7 @@ func TestBastionSSHServer(t *testing.T) {
 					"cardea_auth_failures_total{reason=\"denied_start_time\"}",
 					"cardea_auth_failures_total{reason=\"denied_expiry_time\"}",
 					"cardea_auth_failures_total{reason=\"denied_source\"}",
+					"cardea_auth_failures_total{reason=\"denied_totp\"}",
 					"cardea_auth_failures_total{reason=\"denied_backend\"}",
 					"cardea_auth_failures_total{reason=\"invalid_backend\"}",
 					"cardea_rate_limit_rejections_total",

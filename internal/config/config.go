@@ -11,6 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hectorm/cardea/pkg/authkeys"
+	"github.com/hectorm/cardea/pkg/totp"
+
 	"github.com/hectorm/cardea/internal/utils/env"
 )
 
@@ -29,6 +32,8 @@ type Config struct {
 	TPMKeyFile               string
 	TPMKeyAuth               string
 	TPMKeyAuthFile           string
+	TOTPKey                  string
+	TOTPKeyFile              string
 	AuthorizedKeysFile       string
 	KnownHostsFile           string
 	UnknownHostsPolicy       string
@@ -159,6 +164,29 @@ func NewConfig() *Config {
 		"tpm-key-auth-file",
 		env.StringEnv("", "CARDEA_TPM_KEY_AUTH_FILE"),
 		"path to the file containing the key authorization (env CARDEA_TPM_KEY_AUTH_FILE)",
+	)
+
+	flag.StringVar(
+		&config.TOTPKey,
+		"totp-key",
+		"",
+		"key to derive the TOTP secrets from, as version:algorithm:digits:period:key (env CARDEA_TOTP_KEY)",
+	)
+	config.TOTPKey = env.StringEnv(config.TOTPKey, "CARDEA_TOTP_KEY")
+
+	flag.StringVar(
+		&config.TOTPKeyFile,
+		"totp-key-file",
+		env.StringEnv("", "CARDEA_TOTP_KEY_FILE"),
+		"path to the file containing the TOTP key (env CARDEA_TOTP_KEY_FILE)",
+	)
+
+	totpID := ""
+	flag.StringVar(
+		&totpID,
+		"totp-uri",
+		"",
+		"print the TOTP enrollment URI for the given ID and exit",
 	)
 
 	flag.StringVar(
@@ -305,6 +333,31 @@ func NewConfig() *Config {
 		os.Exit(1)
 	}
 	slog.SetDefault(logger)
+
+	if totpID != "" {
+		id, err := authkeys.ParseTOTP(totpID)
+		if err != nil {
+			slog.Error("invalid TOTP ID", "error", err)
+			os.Exit(1)
+		}
+		secret, err := ResolveSecret(config.TOTPKey, config.TOTPKeyFile, "TOTP key")
+		if err != nil {
+			slog.Error("invalid TOTP key", "error", err)
+			os.Exit(1)
+		}
+		key, err := totp.ParseKey(secret)
+		if err != nil {
+			slog.Error("invalid TOTP key", "error", err)
+			os.Exit(1)
+		}
+		uri, err := key.URI(id)
+		if err != nil {
+			slog.Error("failed to create TOTP URI", "error", err)
+			os.Exit(1)
+		}
+		fmt.Println(uri)
+		os.Exit(0)
+	}
 
 	if validateAuthorizedKeys || validateKnownHosts {
 		ok := true

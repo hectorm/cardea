@@ -27,6 +27,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/hectorm/cardea/pkg/authkeys"
+	"github.com/hectorm/cardea/pkg/totp"
 
 	"github.com/hectorm/cardea/internal/config"
 	"github.com/hectorm/cardea/internal/credential"
@@ -60,6 +61,7 @@ type Server struct {
 	sshClientConfig      *ssh.ClientConfig
 	credentialProvider   credential.Provider
 	signers              []ssh.Signer
+	totp                 *totpVerifier
 	authKeysDB           authKeysDB
 	authKeysMu           sync.RWMutex
 	hostKeysDB           *hostKeysDB
@@ -89,6 +91,7 @@ const (
 	authDenyReasonDeniedExpiryTime authDenyReason = "denied_expiry_time"
 	authDenyReasonDeniedTimeWindow authDenyReason = "denied_time_window"
 	authDenyReasonDeniedSource     authDenyReason = "denied_source"
+	authDenyReasonDeniedTOTP       authDenyReason = "denied_totp"
 )
 
 type authDecision struct {
@@ -189,6 +192,18 @@ func NewServer(cfg *config.Config, opts ...Option) (_ *Server, err error) {
 				_ = srv.credentialProvider.Close()
 			}
 		}()
+	}
+
+	if srv.config.TOTPKey != "" || srv.config.TOTPKeyFile != "" {
+		secret, err := config.ResolveSecret(srv.config.TOTPKey, srv.config.TOTPKeyFile, "TOTP key")
+		if err != nil {
+			return nil, err
+		}
+		key, err := totp.ParseKey(secret)
+		if err != nil {
+			return nil, fmt.Errorf("totp key: %w", err)
+		}
+		srv.totp = newTOTPVerifier(key)
 	}
 
 	if srv.authKeysDB == nil {
@@ -1443,6 +1458,8 @@ func (srv *Server) publicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey) (
 			srv.metrics.AuthFailuresDeniedTimeWindowTotal.Add(1)
 		case authDenyReasonDeniedSource:
 			srv.metrics.AuthFailuresDeniedSourceTotal.Add(1)
+		case authDenyReasonDeniedTOTP:
+			srv.metrics.AuthFailuresDeniedTOTPTotal.Add(1)
 		default:
 			srv.metrics.AuthFailuresDeniedBackendTotal.Add(1)
 		}
@@ -1487,18 +1504,58 @@ func (srv *Server) publicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey) (
 func (srv *Server) verifiedPublicKeyCallback(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, signatureAlgorithm string) (*ssh.Permissions, error) {
 	if permissions != nil {
 		if authConn, ok := permissions.ExtraData[authConnectionKey{}].(*authConnection); ok {
-			srv.metrics.AuthSuccessesTotal.Add(1)
-			slog.Info("access allowed",
+			if authConn.pubKeyOpts.TOTP != "" {
+				return nil, srv.requireTOTP(authConn, permissions, signatureAlgorithm)
+			}
+			srv.allowAccess(authConn, signatureAlgorithm)
+		}
+	}
+	return permissions, nil
+}
+
+func (srv *Server) requireTOTP(authConn *authConnection, permissions *ssh.Permissions, signatureAlgorithm string) error {
+	slog.Info("TOTP code required",
+		"backend", authConn.user,
+		"remote_addr", authConn.remoteAddr,
+		"session_id", authConn.sessionID,
+		"fingerprint", authConn.pubKeyFingerprint,
+		"comment", authConn.pubKeyComment,
+	)
+
+	callback := func(conn ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+		answers, err := challenge("", "", []string{"TOTP code: "}, []bool{false})
+		if err != nil {
+			return nil, err
+		}
+		if err := srv.totp.verify(authConn.pubKeyOpts.TOTP, answers[0]); err != nil {
+			srv.metrics.AuthFailuresDeniedTOTPTotal.Add(1)
+			slog.Info("access denied",
+				"reason", string(authDenyReasonDeniedTOTP),
 				"backend", authConn.user,
 				"remote_addr", authConn.remoteAddr,
 				"session_id", authConn.sessionID,
 				"fingerprint", authConn.pubKeyFingerprint,
-				"signature_algorithm", signatureAlgorithm,
 				"comment", authConn.pubKeyComment,
+				"error", err,
 			)
+			return nil, fmt.Errorf("TOTP code not accepted")
 		}
+		srv.allowAccess(authConn, signatureAlgorithm)
+		return permissions, nil
 	}
-	return permissions, nil
+	return &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{KeyboardInteractiveCallback: callback}}
+}
+
+func (srv *Server) allowAccess(authConn *authConnection, signatureAlgorithm string) {
+	srv.metrics.AuthSuccessesTotal.Add(1)
+	slog.Info("access allowed",
+		"backend", authConn.user,
+		"remote_addr", authConn.remoteAddr,
+		"session_id", authConn.sessionID,
+		"fingerprint", authConn.pubKeyFingerprint,
+		"signature_algorithm", signatureAlgorithm,
+		"comment", authConn.pubKeyComment,
+	)
 }
 
 func (srv *Server) authorizePublicKey(authReq authRequest) authDecision {
@@ -1571,6 +1628,11 @@ func (srv *Server) authorizePublicKey(authReq authRequest) authDecision {
 		if !backendAllowed {
 			decision.denyReason = authDenyReasonDeniedBackend
 			continue
+		}
+
+		if entry.TOTP != "" && srv.totp == nil {
+			decision.denyReason = authDenyReasonDeniedTOTP
+			return decision
 		}
 
 		return authDecision{pubKeyOpts: entry.AuthorizedKeyOptions, pubKeyComment: entry.Comment}

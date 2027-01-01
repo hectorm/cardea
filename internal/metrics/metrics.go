@@ -38,6 +38,7 @@ type Metrics struct {
 	AuthFailuresDeniedExpiryTimeTotal   atomic.Uint64
 	AuthFailuresDeniedTimeWindowTotal   atomic.Uint64
 	AuthFailuresDeniedSourceTotal       atomic.Uint64
+	AuthFailuresDeniedTOTPTotal         atomic.Uint64
 	AuthFailuresDeniedBackendTotal      atomic.Uint64
 	AuthFailuresInvalidBackendTotal     atomic.Uint64
 	RateLimitRejectionsTotal            atomic.Uint64
@@ -265,6 +266,7 @@ func (m *Metrics) writeCardeaMetrics(ew *errWriter) {
 	ew.printf("cardea_auth_failures_total{reason=\"denied_expiry_time\"} %d\n", m.AuthFailuresDeniedExpiryTimeTotal.Load())
 	ew.printf("cardea_auth_failures_total{reason=\"denied_time_window\"} %d\n", m.AuthFailuresDeniedTimeWindowTotal.Load())
 	ew.printf("cardea_auth_failures_total{reason=\"denied_source\"} %d\n", m.AuthFailuresDeniedSourceTotal.Load())
+	ew.printf("cardea_auth_failures_total{reason=\"denied_totp\"} %d\n", m.AuthFailuresDeniedTOTPTotal.Load())
 	ew.printf("cardea_auth_failures_total{reason=\"denied_backend\"} %d\n", m.AuthFailuresDeniedBackendTotal.Load())
 	ew.printf("cardea_auth_failures_total{reason=\"invalid_backend\"} %d\n", m.AuthFailuresInvalidBackendTotal.Load())
 

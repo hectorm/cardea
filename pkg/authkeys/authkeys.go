@@ -1,9 +1,11 @@
 package authkeys
 
 import (
+	"bytes"
 	"fmt"
 	"net"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ const (
 	MaxPermitConnectLength = 1024
 	MaxPermitTCPLength     = 512
 	MaxPermitSocketLength  = 512
+	MaxTOTPLength          = 64
 )
 
 var defaultPermitOpens = []PermitTCP{
@@ -40,12 +43,27 @@ type AuthorizedKeyOptions struct {
 	ExpiryTime          *time.Time             `json:"expiry_time"`
 	TimeWindow          *timewindow.TimeWindow `json:"time_window"`
 	Froms               []string               `json:"froms"`
+	TOTP                string                 `json:"totp"`
 	Command             string                 `json:"command"`
 	Environments        []Environment          `json:"environments"`
 	NoPty               bool                   `json:"no_pty"`
 	NoPortForwarding    bool                   `json:"no_port_forwarding"`
 	NoSocketForwarding  bool                   `json:"no_socket_forwarding"`
 	NoRecording         bool                   `json:"no_recording"`
+}
+
+func (o AuthorizedKeyOptions) clone() *AuthorizedKeyOptions {
+	o.PermitConnects = slices.Clip(o.PermitConnects)
+	o.PermitOpens = slices.Clip(o.PermitOpens)
+	o.PermitListens = slices.Clip(o.PermitListens)
+	o.PermitSocketOpens = slices.Clip(o.PermitSocketOpens)
+	o.PermitSocketListens = slices.Clip(o.PermitSocketListens)
+	if o.TimeWindow != nil {
+		o.TimeWindow = &timewindow.TimeWindow{Windows: slices.Clip(o.TimeWindow.Windows)}
+	}
+	o.Froms = slices.Clip(o.Froms)
+	o.Environments = slices.Clip(o.Environments)
+	return &o
 }
 
 type PermitConnect struct {
@@ -86,58 +104,60 @@ func ParseFile(content []byte) (map[string][]AuthorizedKey, []Warning, error) {
 	type keyEntry struct {
 		marshal string
 		comment string
+		opts    []string
 	}
 	keyCache := make(map[string]keyEntry)
 
 	preprocess(string(content), func(line preprocessedLine) {
-		authKey, publicKey, err := ParseLine(line.segments[0])
+		opts, rest := cutOptions(line.segments[0])
+		line.segments[0] = rest
+		ruleOpts, err := parseOptions(&AuthorizedKeyOptions{}, opts)
 		if err != nil {
 			warnings = append(warnings, Warning{Message: err.Error(), Line: line.line, Context: line.rawContext()})
 			return
 		}
-		keys := []keyEntry{{string(publicKey.Marshal()), authKey.Comment}}
 
-		for _, seg := range line.segments[1:] {
+		var keys []keyEntry
+		var keyOpts []*AuthorizedKeyOptions
+		for _, seg := range line.segments {
 			key, ok := keyCache[string(seg)]
 			if !ok {
-				publicKey, comment, extraOpts, err := ParseKey(seg)
+				publicKey, comment, opts, err := ParseKey(seg)
 				if err != nil {
 					warnings = append(warnings, Warning{Message: err.Error(), Line: line.line, Context: line.rawContext()})
 					return
 				}
-				if len(extraOpts) > 0 {
-					warnings = append(warnings, Warning{Message: "unexpected options", Line: line.line, Context: line.rawContext()})
-					return
-				}
-				key = keyEntry{string(publicKey.Marshal()), comment}
+				key = keyEntry{string(publicKey.Marshal()), comment, opts}
 				keyCache[string(seg)] = key
 			}
+
+			authKeyOpts := ruleOpts
+			if len(key.opts) > 0 {
+				authKeyOpts, err = parseOptions(ruleOpts, key.opts)
+				if err != nil {
+					warnings = append(warnings, Warning{Message: err.Error(), Line: line.line, Context: line.rawContext()})
+					return
+				}
+			}
+			if len(authKeyOpts.PermitConnects) == 0 {
+				warnings = append(warnings, Warning{Message: "missing required 'permitconnect' option", Line: line.line, Context: line.rawContext()})
+				return
+			}
 			keys = append(keys, key)
+			keyOpts = append(keyOpts, authKeyOpts)
 		}
 
-		for _, k := range keys {
-			authKeysDB[k.marshal] = append(authKeysDB[k.marshal], AuthorizedKey{AuthorizedKeyOptions: authKey.AuthorizedKeyOptions, Comment: k.comment})
+		for i, k := range keys {
+			if len(keyOpts[i].PermitOpens) == 0 {
+				keyOpts[i].PermitOpens = defaultPermitOpens
+			}
+			authKeysDB[k.marshal] = append(authKeysDB[k.marshal], AuthorizedKey{AuthorizedKeyOptions: keyOpts[i], Comment: k.comment})
 		}
 	}, func(w Warning) {
 		warnings = append(warnings, w)
 	})
 
 	return authKeysDB, warnings, nil
-}
-
-func ParseLine(line []byte) (*AuthorizedKey, ssh.PublicKey, error) {
-	publicKey, comment, opts, err := ParseKey(line)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(opts) == 0 {
-		return nil, nil, fmt.Errorf("missing options")
-	}
-	authKeyOpts, err := ParseOptions(opts)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &AuthorizedKey{AuthorizedKeyOptions: authKeyOpts, Comment: comment}, publicKey, nil
 }
 
 func ParseKey(line []byte) (ssh.PublicKey, string, []string, error) {
@@ -148,8 +168,32 @@ func ParseKey(line []byte) (ssh.PublicKey, string, []string, error) {
 	return publicKey, comment, opts, nil
 }
 
-func ParseOptions(opts []string) (*AuthorizedKeyOptions, error) {
-	authKeyOpts := &AuthorizedKeyOptions{}
+func cutOptions(line []byte) (opts []string, rest []byte) {
+	start := 0
+	inQuote := false
+	for i, c := range line {
+		switch {
+		case c == '"' && (i == 0 || line[i-1] != '\\'):
+			inQuote = !inQuote
+		case !inQuote && (c == ',' || c == ' ' || c == '\t'):
+			if i > start {
+				opts = append(opts, string(line[start:i]))
+				rest = line[i:]
+			}
+			start = i + 1
+			if c != ',' {
+				if bytes.HasPrefix(bytes.TrimSpace(line[i:]), []byte(",")) {
+					return nil, nil
+				}
+				return opts, rest
+			}
+		}
+	}
+	return nil, nil
+}
+
+func parseOptions(base *AuthorizedKeyOptions, opts []string) (*AuthorizedKeyOptions, error) {
+	authKeyOpts := base.clone()
 
 	for _, opt := range opts {
 		name, val, ok := SplitOption(opt)
@@ -228,6 +272,12 @@ func ParseOptions(opts []string) (*AuthorizedKeyOptions, error) {
 				}
 				authKeyOpts.Froms = append(authKeyOpts.Froms, from)
 			}
+		case "totp":
+			id, err := ParseTOTP(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid totp: %w", err)
+			}
+			authKeyOpts.TOTP = id
 		case "command":
 			authKeyOpts.Command = val
 		case "environment":
@@ -259,14 +309,6 @@ func ParseOptions(opts []string) (*AuthorizedKeyOptions, error) {
 		default:
 			return nil, fmt.Errorf("unknown option: %s", name)
 		}
-	}
-
-	if len(authKeyOpts.PermitConnects) == 0 {
-		return nil, fmt.Errorf("missing required 'permitconnect' option")
-	}
-
-	if len(authKeyOpts.PermitOpens) == 0 {
-		authKeyOpts.PermitOpens = defaultPermitOpens
 	}
 
 	return authKeyOpts, nil
@@ -473,6 +515,24 @@ func ParseFrom(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return "", fmt.Errorf("empty value")
+	}
+
+	return s, nil
+}
+
+func ParseTOTP(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", fmt.Errorf("empty value")
+	}
+	if len(s) > MaxTOTPLength {
+		return "", fmt.Errorf("exceeds maximum length of %d", MaxTOTPLength)
+	}
+
+	for _, c := range s {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '@' || c == '-') {
+			return "", fmt.Errorf("ID %q contains disallowed characters", s)
+		}
 	}
 
 	return s, nil
